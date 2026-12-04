@@ -94,8 +94,10 @@ def build_ocp(cfg: dict) -> AcadosOcp:
     c.idxsh = np.arange(n_obs)  # every obstacle constraint is soft
     ocp.cost.zl = mpc["slack_l1"] * np.ones(n_obs)
     ocp.cost.Zl = mpc["slack_l2"] * np.ones(n_obs)
-    ocp.cost.zu = np.zeros(n_obs)
-    ocp.cost.Zu = np.zeros(n_obs)
+    # The upper bound (uh) is never active, but a zero-cost upper slack leaves
+    # the QP without curvature in that direction and HPIPM never converges (#6).
+    ocp.cost.zu = mpc["slack_l1"] * np.ones(n_obs)
+    ocp.cost.Zu = mpc["slack_l2"] * np.ones(n_obs)
 
     # unused obstacle slots sit far away
     ocp.parameter_values = np.tile([1e6, 1e6, 0.0], n_obs)
