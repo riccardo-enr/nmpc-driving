@@ -51,7 +51,8 @@ TEST(ClosedLoop, AvoidsObstacleAndReturnsToLane) {
 
   for (int i = 0; i < steps; ++i) {
     const auto t0 = std::chrono::steady_clock::now();
-    const Input u = mpc.solve(s, lane_reference(s), {kObstacle});
+    const Input u =
+        mpc.solve(s, lane_reference(s), {Nmpc::stationary(kObstacle)});
     solve_ms.push_back(std::chrono::duration<double, std::milli>(
                            std::chrono::steady_clock::now() - t0)
                            .count());
@@ -102,8 +103,54 @@ TEST(ClosedLoop, AvoidsObstacleAndReturnsToLane) {
   EXPECT_LE(percentile(solve_ms, 0.99), 1e3 * params::kDt / 5);
 }
 
+// An obstacle walks across the lane at constant velocity; the solver gets its
+// exact constant-velocity prediction. Checks safety only, not lane return.
+TEST(ClosedLoop, AvoidsCrossingObstacle) {
+  constexpr double kOx0 = 40.0, kOy0 = -4.0; // m, start below the lane
+  constexpr double kOvy = 1.0;               // m/s, crossing speed (+y)
+  const double radius = kObstacle.radius;    // same size and buffer as above
+  const double obstacle_r = radius - kHalfWidth - 0.3;
+  auto obstacle_at = [&](double t) {
+    return Obstacle{kOx0, kOy0 + kOvy * t, radius};
+  };
+
+  Nmpc mpc;
+  State s{0.0, 0.0, 0.0, kVref, 0.0, 0.0, 0.0};
+  double min_clearance = 1e9;
+  int failed_solves = 0;
+  const int steps = static_cast<int>(kSimTime / params::kDt);
+
+  for (int i = 0; i < steps; ++i) {
+    const double t = i * params::kDt;
+    ObstaclePrediction pred(Nmpc::horizon() + 1);
+    for (int k = 0; k <= Nmpc::horizon(); ++k)
+      pred[k] = obstacle_at(t + k * params::kDt);
+
+    const Input u = mpc.solve(s, lane_reference(s), {pred});
+    failed_solves += mpc.status() != 0;
+    s = test::step(s, u, params::kDt);
+
+    const Obstacle o = obstacle_at(t + params::kDt);
+    min_clearance =
+        std::min(min_clearance, std::hypot(s[kX] - o.x, s[kY] - o.y) -
+                                    obstacle_r - kHalfWidth);
+  }
+
+  std::printf("\n  crossing: min clearance %.3f m (>= 0), failed solves %d\n\n",
+              min_clearance, failed_solves);
+  EXPECT_EQ(failed_solves, 0);
+  EXPECT_GE(min_clearance, 0.0);
+}
+
 TEST(Nmpc, RejectsWrongReferenceLength) {
   Nmpc mpc;
   EXPECT_THROW(mpc.solve(State{0, 0, 0, 10, 0, 0, 0}, {}, {}),
+               std::invalid_argument);
+}
+
+TEST(Nmpc, RejectsWrongPredictionLength) {
+  Nmpc mpc;
+  const State s{0, 0, 0, 10, 0, 0, 0};
+  EXPECT_THROW(mpc.solve(s, lane_reference(s), {ObstaclePrediction(3)}),
                std::invalid_argument);
 }

@@ -1,5 +1,6 @@
 #include "nmpc_driving/nmpc.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 
@@ -30,9 +31,17 @@ int Nmpc::horizon() { return NMPC_N; }
 int Nmpc::max_obstacles() { return NMPC_NP / 3; }
 
 Input Nmpc::solve(const State &x0, const std::vector<RefPoint> &ref,
-                  const std::vector<Obstacle> &obstacles) {
+                  const std::vector<ObstaclePrediction> &obstacles) {
   if (static_cast<int>(ref.size()) != NMPC_N + 1) {
     throw std::invalid_argument("ref must have horizon() + 1 points");
+  }
+  const int n_obs =
+      std::min(static_cast<int>(obstacles.size()), max_obstacles());
+  for (int i = 0; i < n_obs; ++i) {
+    if (static_cast<int>(obstacles[i].size()) != NMPC_N + 1) {
+      throw std::invalid_argument(
+          "each obstacle prediction must have horizon() + 1 points");
+    }
   }
   auto *config = nmpc_acados_get_nlp_config(capsule_);
   auto *dims = nmpc_acados_get_nlp_dims(capsule_);
@@ -51,16 +60,14 @@ Input Nmpc::solve(const State &x0, const std::vector<RefPoint> &ref,
     initialized_ = true;
   }
 
-  double p[NMPC_NP];
-  for (int i = 0; i < NMPC_NP / 3; ++i) {
-    // unused slots sit far away, but inside the soft upper bound uh = 1e6
-    const bool used = i < static_cast<int>(obstacles.size());
-    p[3 * i] = used ? obstacles[i].x : 1e4;
-    p[3 * i + 1] = used ? obstacles[i].y : 1e4;
-    p[3 * i + 2] = used ? obstacles[i].radius : 0.0;
-  }
-
   for (int k = 0; k <= NMPC_N; ++k) {
+    double p[NMPC_NP];
+    for (int i = 0; i < NMPC_NP / 3; ++i) {
+      const bool used = i < n_obs; // unused: far away, inside uh = 1e6
+      p[3 * i] = used ? obstacles[i][k].x : 1e4;
+      p[3 * i + 1] = used ? obstacles[i][k].y : 1e4;
+      p[3 * i + 2] = used ? obstacles[i][k].radius : 0.0;
+    }
     nmpc_acados_update_params(capsule_, k, p, NMPC_NP);
     double yref[NMPC_NY] = {ref[k].x, ref[k].y, ref[k].psi, ref[k].v, 0.0, 0.0};
     ocp_nlp_cost_model_set(config, dims, in, k, "yref",
