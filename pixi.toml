@@ -25,10 +25,10 @@ codegen = "python src/nmpc_driving/scripts/generate_solver.py"
 
 # System python for ament: the pixi python is first on PATH.
 build = """bash -c 'source /opt/ros/$ROS_DISTRO/setup.bash && colcon build \
-  --packages-select nmpc_driving --cmake-args -DCMAKE_BUILD_TYPE=Release \
-  -DPython3_EXECUTABLE=/usr/bin/python3'"""
+  --packages-up-to nmpc_driving --cmake-args -DCMAKE_BUILD_TYPE=Release \
+  -DPython3_EXECUTABLE=/usr/bin/python3 -DPYTHON_EXECUTABLE=/usr/bin/python3'"""
 test = { cmd = """bash -c 'source /opt/ros/$ROS_DISTRO/setup.bash && colcon test \
-  --packages-select nmpc_driving --event-handlers console_direct+ \
+  --packages-up-to nmpc_driving --event-handlers console_direct+ \
   && colcon test-result --verbose'""", depends-on = ["build"] }
 
 # Solve-time benchmark (#3): docs/bench/<name>.csv; note = free text (e.g. Jetson power mode).
