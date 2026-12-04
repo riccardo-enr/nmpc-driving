@@ -53,9 +53,10 @@ Input Nmpc::solve(const State &x0, const std::vector<RefPoint> &ref,
 
   double p[NMPC_NP];
   for (int i = 0; i < NMPC_NP / 3; ++i) {
+    // unused slots sit far away, but inside the soft upper bound uh = 1e6
     const bool used = i < static_cast<int>(obstacles.size());
-    p[3 * i] = used ? obstacles[i].x : 1e6;
-    p[3 * i + 1] = used ? obstacles[i].y : 1e6;
+    p[3 * i] = used ? obstacles[i].x : 1e4;
+    p[3 * i + 1] = used ? obstacles[i].y : 1e4;
     p[3 * i + 2] = used ? obstacles[i].radius : 0.0;
   }
 
