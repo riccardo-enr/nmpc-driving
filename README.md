@@ -9,8 +9,10 @@ built on [acados](https://github.com/acados/acados) and packaged as a ROS 2
 - State: `x = [X, Y, psi, vx, vy, r, delta]` (world pose, body velocities, yaw rate, steer angle)
 - Input: `u = [accel, steer_rate]`
 - Tires: linear cornering stiffness, slip angles from `atan2` (valid for `vx >= vx_min`)
-- Obstacles: up to `max_obstacles` keep-out circles `[ox, oy, R]` passed as
-  parameters, enforced as soft constraints (L1 + L2 slack penalty, in metres)
+- Obstacles: up to `max_obstacles` keep-out circles `[ox, oy, R]`, one per
+  shooting node (a predicted trajectory, so moving obstacles work;
+  `Nmpc::stationary()` repeats one circle for a static obstacle), enforced as
+  soft constraints (L1 + L2 slack penalty, in metres)
 - Cost: linear least squares on `[X, Y, psi, vx, accel, steer_rate]`
 
 Vehicle parameters, limits, horizon and weights live in

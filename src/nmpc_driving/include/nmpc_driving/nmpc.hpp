@@ -28,6 +28,10 @@ struct Obstacle {
   double x, y, radius;
 };
 
+// Predicted keep-out circle at each shooting node: horizon() + 1 points, point
+// k is the obstacle at time k * dt from now.
+using ObstaclePrediction = std::vector<Obstacle>;
+
 // Thin RAII wrapper around the acados-generated SQP-RTI solver.
 class Nmpc {
 public:
@@ -39,10 +43,15 @@ public:
   static int horizon();
   static int max_obstacles();
 
-  // ref.size() must be horizon() + 1; extra obstacles beyond max_obstacles()
-  // are ignored.
+  // A static obstacle: the same circle at every node.
+  static ObstaclePrediction stationary(const Obstacle &o) {
+    return ObstaclePrediction(horizon() + 1, o);
+  }
+
+  // ref and every obstacle prediction must have horizon() + 1 points; extra
+  // obstacles beyond max_obstacles() are ignored.
   Input solve(const State &x0, const std::vector<RefPoint> &ref,
-              const std::vector<Obstacle> &obstacles);
+              const std::vector<ObstaclePrediction> &obstacles);
 
   int status() const {
     return status_;
