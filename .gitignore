@@ -1,0 +1,9 @@
+build/
+install/
+log/
+logs/
+.pixi/
+__pycache__/
+src/nmpc_driving/generated/
+.clangd
+.claude/settings.local.json

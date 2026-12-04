@@ -1,0 +1,28 @@
+# Single source of truth for the solver model and the test plant.
+# Changing a value needs `pixi run codegen` (the solver bakes it in).
+
+vehicle:            # mid-size passenger car, linear tire model
+  mass: 1500.0      # kg
+  yaw_inertia: 2500.0   # kg m^2
+  lf: 1.2           # CoG to front axle, m
+  lr: 1.6           # CoG to rear axle, m
+  cf: 80000.0       # front cornering stiffness (axle), N/rad
+  cr: 80000.0       # rear cornering stiffness (axle), N/rad
+
+limits:
+  steer: 0.5        # road-wheel angle, +/- rad
+  steer_rate: 0.5   # +/- rad/s
+  accel_min: -6.0   # m/s^2
+  accel_max: 3.0    # m/s^2
+  vx_min: 1.0       # m/s, the slip-angle model is singular at standstill
+
+mpc:
+  horizon: 20       # shooting intervals
+  dt: 0.05          # s, also the control period
+  max_obstacles: 2
+  # LINEAR_LS weights on [X, Y, psi, vx, accel, steer_rate]
+  weights: [2.0, 2.0, 5.0, 1.0, 0.5, 50.0]
+  terminal_scale: 5.0
+  # soft obstacle constraint: L1 and L2 penalty on the slack (m)
+  slack_l1: 1000.0
+  slack_l2: 100.0

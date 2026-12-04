@@ -1,0 +1,42 @@
+[workspace]
+name = "nmpc-driving"
+channels = ["conda-forge"]
+platforms = ["linux-64", "linux-aarch64"]
+version = "0.1.0"
+
+# pixi holds only the Python codegen env (casadi + acados_template). ROS 2,
+# CMake and the compiler come from the distrobox (/opt/ros/$ROS_DISTRO).
+[activation.env]
+ACADOS_SOURCE_DIR = "$PIXI_PROJECT_ROOT/extern/acados"
+LD_LIBRARY_PATH = "$PIXI_PROJECT_ROOT/extern/acados/lib:$LD_LIBRARY_PATH"
+
+[tasks]
+deps = "git submodule update --init --recursive"
+
+# BLASFEO target: X64_AUTOMATIC on a PC, ARMV8A_ARM_CORTEX_A57 on a Jetson.
+acados = { cmd = """
+cmake -S extern/acados -B extern/acados/build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=$PIXI_PROJECT_ROOT/extern/acados \
+  -DACADOS_WITH_QPOASES=OFF -DBLASFEO_TARGET={{ blasfeo }} \
+&& cmake --build extern/acados/build -j \
+&& cmake --install extern/acados/build""", args = [{ arg = "blasfeo", default = "X64_AUTOMATIC" }] }
+
+codegen = "python src/nmpc_driving/scripts/generate_solver.py"
+
+# System python for ament: the pixi python is first on PATH.
+build = """bash -c 'source /opt/ros/$ROS_DISTRO/setup.bash && colcon build \
+  --packages-select nmpc_driving --cmake-args -DCMAKE_BUILD_TYPE=Release \
+  -DPython3_EXECUTABLE=/usr/bin/python3'"""
+test = { cmd = """bash -c 'source /opt/ros/$ROS_DISTRO/setup.bash && colcon test \
+  --packages-select nmpc_driving --event-handlers console_direct+ \
+  && colcon test-result --verbose'""", depends-on = ["build"] }
+
+[dependencies]
+python = "3.12.*"
+casadi = "<=3.8.1"
+numpy = "*"
+scipy = "*"
+pyyaml = "*"
+
+[pypi-dependencies]
+acados_template = { path = "extern/acados/interfaces/acados_template", editable = true }

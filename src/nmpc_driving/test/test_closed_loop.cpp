@@ -1,0 +1,109 @@
+// Closed-loop regression: lane keeping at 10 m/s with a static obstacle in the
+// lane. Checks tracking, comfort, safety-margin and solve-time KPIs against
+// limits.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "nmpc_driving/nmpc.hpp"
+#include "plant.hpp"
+
+using namespace nmpc_driving;
+
+namespace {
+
+constexpr double kVref = 10.0;     // m/s
+constexpr double kSimTime = 8.0;   // s
+constexpr double kHalfWidth = 0.9; // m, vehicle half-width
+const Obstacle kObstacle{40.0, 0.0,
+                         1.0 + kHalfWidth + 0.3}; // 1 m obstacle, 0.3 m buffer
+
+// Straight lane y = 0 sampled ahead of the vehicle at the target speed.
+std::vector<RefPoint> lane_reference(const State &s) {
+  std::vector<RefPoint> ref(Nmpc::horizon() + 1);
+  for (int k = 0; k <= Nmpc::horizon(); ++k)
+    ref[k] = {s[kX] + kVref * params::kDt * k, 0.0, 0.0, kVref};
+  return ref;
+}
+
+double percentile(std::vector<double> v, double q) {
+  std::sort(v.begin(), v.end());
+  return v[static_cast<size_t>(q * (v.size() - 1))];
+}
+
+} // namespace
+
+TEST(ClosedLoop, AvoidsObstacleAndReturnsToLane) {
+  Nmpc mpc;
+  State s{0.0, 0.5, 0.0, kVref,
+          0.0, 0.0, 0.0}; // start 0.5 m off the lane centre
+  const double obstacle_r = kObstacle.radius - kHalfWidth - 0.3;
+
+  std::vector<double> solve_ms, lat_err_after, lat_acc, jerk;
+  double min_clearance = 1e9, prev_acc = 0.0;
+  int failed_solves = 0;
+  const int steps = static_cast<int>(kSimTime / params::kDt);
+
+  for (int i = 0; i < steps; ++i) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const Input u = mpc.solve(s, lane_reference(s), {kObstacle});
+    solve_ms.push_back(std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - t0)
+                           .count());
+    failed_solves += mpc.status() != 0;
+
+    const State ds = test::derivative(s, u);
+    const double ay =
+        ds[kVy] + s[kVx] * s[kR]; // lateral acceleration, body frame
+    lat_acc.push_back(std::abs(ay));
+    if (i > 0)
+      jerk.push_back(std::abs(ay - prev_acc) / params::kDt);
+    prev_acc = ay;
+
+    s = test::step(s, u, params::kDt);
+
+    // clearance = gap between vehicle side and obstacle edge
+    min_clearance = std::min(
+        min_clearance, std::hypot(s[kX] - kObstacle.x, s[kY] - kObstacle.y) -
+                           obstacle_r - kHalfWidth);
+    if (s[kX] > kObstacle.x + 25.0)
+      lat_err_after.push_back(std::abs(s[kY]));
+  }
+
+  double rms = 0.0;
+  for (double e : lat_err_after)
+    rms += e * e;
+  rms = lat_err_after.empty() ? 1e9 : std::sqrt(rms / lat_err_after.size());
+
+  std::printf("\n  KPI                          value     limit\n");
+  std::printf("  min clearance [m]          %7.3f   >= 0.0\n", min_clearance);
+  std::printf("  lateral RMS after [m]      %7.3f   <= 0.15\n", rms);
+  std::printf("  max |lat accel| [m/s^2]    %7.3f   <= 6.0\n",
+              *std::max_element(lat_acc.begin(), lat_acc.end()));
+  std::printf("  p95 |lat jerk| [m/s^3]     %7.3f   (report)\n",
+              percentile(jerk, 0.95));
+  std::printf("  final speed [m/s]          %7.3f   10 +/- 0.5\n", s[kVx]);
+  std::printf("  solve time p50/p99 [ms]    %7.3f / %.3f   p99 <= %.1f\n",
+              percentile(solve_ms, 0.5), percentile(solve_ms, 0.99),
+              1e3 * params::kDt / 5);
+  std::printf("  failed solves              %7d   == 0\n\n", failed_solves);
+
+  EXPECT_EQ(failed_solves, 0);
+  EXPECT_GE(min_clearance, 0.0);
+  EXPECT_LE(rms, 0.15);
+  EXPECT_LE(*std::max_element(lat_acc.begin(), lat_acc.end()), 6.0);
+  EXPECT_NEAR(s[kVx], kVref, 0.5);
+  // real-time budget: one fifth of the control period
+  EXPECT_LE(percentile(solve_ms, 0.99), 1e3 * params::kDt / 5);
+}
+
+TEST(Nmpc, RejectsWrongReferenceLength) {
+  Nmpc mpc;
+  EXPECT_THROW(mpc.solve(State{0, 0, 0, 10, 0, 0, 0}, {}, {}),
+               std::invalid_argument);
+}
