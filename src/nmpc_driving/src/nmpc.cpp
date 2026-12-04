@@ -81,4 +81,18 @@ Input Nmpc::solve(const State &x0, const std::vector<RefPoint> &ref,
   return {u[0], u[1]};
 }
 
+Nmpc::Stats Nmpc::stats() const {
+  auto *solver = nmpc_acados_get_nlp_solver(capsule_);
+  Stats s{};
+  double t;
+  ocp_nlp_get(solver, "qp_iter", &s.qp_iter);
+  ocp_nlp_get(solver, "time_tot", &t);
+  s.time_tot_ms = 1e3 * t;
+  ocp_nlp_get(solver, "time_lin", &t);
+  s.time_lin_ms = 1e3 * t;
+  ocp_nlp_get(solver, "time_qp", &t);
+  s.time_qp_ms = 1e3 * t;
+  return s;
+}
+
 } // namespace nmpc_driving

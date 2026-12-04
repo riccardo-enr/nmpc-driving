@@ -43,6 +43,20 @@ pixi run build     # colcon build
 pixi run test      # colcon test (closed-loop tracking + avoidance)
 ```
 
+## Solve time
+
+Budget: p99 <= dt / 5 = 10 ms per RTI step. `pixi run bench <name> [note]`
+runs the closed-loop lane scenario 20 times (3200 solves, N = 40) and writes
+`docs/bench/<name>.csv` with the git hash, hardware and BLASFEO target.
+
+| Hardware | BLASFEO | Mode | p50 [ms] | p99 [ms] | max [ms] | QP p50 / lin p50 [ms] | CSV |
+|---|---|---|---|---|---|---|---|
+| AMD Ryzen 7 7840U | X64_INTEL_HASWELL | default governor | 3.58 | 5.22 | 6.92 | 2.92 / 0.63 | [pc-ryzen7840u](docs/bench/pc-ryzen7840u.csv) |
+| Jetson Orin | pending (#3) | | | | | | |
+
+71 % of these QPs stop at the 50-iteration cap (#6); the times are expected
+to drop to about 1-2 ms once that is fixed.
+
 ## License
 
 MIT
