@@ -29,7 +29,10 @@ src/nmpc_driving/
   config/vehicle.yaml              model, limits, MPC settings
   scripts/generate_solver.py       CasADi model -> acados C code in generated/
   include/, src/nmpc.cpp           C++ wrapper: Nmpc::solve(x0, ref, obstacles)
-  test/                            closed-loop gtest against a simulated plant
+  src/nmpc_node.cpp                ROS 2 node around Nmpc::solve
+  bench/                           solve-time benchmark
+  test/                            closed-loop gtest and node launch test (fake plant)
+src/nmpc_driving_msgs/             Reference and ObstaclePredictions messages
 ```
 
 ## Build
@@ -42,8 +45,28 @@ pixi run deps      # init the acados submodule
 pixi run acados    # build acados (Jetson: pixi run acados ARMV8A_ARM_CORTEX_A57)
 pixi run codegen   # generate the solver from vehicle.yaml
 pixi run build     # colcon build
-pixi run test      # colcon test (closed-loop tracking + avoidance)
+pixi run test      # colcon test (closed-loop gtest + node launch test)
 ```
+
+## ROS 2 node
+
+```sh
+source install/setup.bash
+ros2 run nmpc_driving nmpc_node
+```
+
+One RTI step per timer tick (dt = 0.05 s, 20 Hz). Nothing is published until
+`odom`, `steer_angle` and `reference` have all arrived; `obstacles` is
+optional. A non-zero acados status logs a throttled warning and the RTI output
+is still published.
+
+| Direction | Topic         | Type                                    | Content                                                                       |
+| --------- | ------------- | --------------------------------------- | ----------------------------------------------------------------------------- |
+| sub       | `odom`        | `nav_msgs/Odometry`                     | X, Y, psi (pose, world frame); vx, vy, r (twist, body frame)                  |
+| sub       | `steer_angle` | `std_msgs/Float64`                      | measured road-wheel angle delta, rad                                          |
+| sub       | `reference`   | `nmpc_driving_msgs/Reference`           | N+1 `ReferencePoint` (x, y, psi, v); point k is k * dt after the solve        |
+| sub       | `obstacles`   | `nmpc_driving_msgs/ObstaclePredictions` | per obstacle: N+1 `Circle` (x, y, radius incl. half-width and margin)         |
+| pub       | `cmd`         | `ackermann_msgs/AckermannDriveStamped`  | `drive.acceleration` (m/s^2), `drive.steering_angle_velocity` (rad/s)         |
 
 ## Solve time
 
