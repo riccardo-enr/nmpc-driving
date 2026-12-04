@@ -12,24 +12,12 @@
 
 #include "nmpc_driving/nmpc.hpp"
 #include "plant.hpp"
+#include "scenario.hpp"
 
 using namespace nmpc_driving;
+using namespace nmpc_driving::test;
 
 namespace {
-
-constexpr double kVref = 10.0;     // m/s
-constexpr double kSimTime = 8.0;   // s
-constexpr double kHalfWidth = 0.9; // m, vehicle half-width
-const Obstacle kObstacle{40.0, 0.0,
-                         1.0 + kHalfWidth + 0.3}; // 1 m obstacle, 0.3 m buffer
-
-// Straight lane y = 0 sampled ahead of the vehicle at the target speed.
-std::vector<RefPoint> lane_reference(const State &s) {
-  std::vector<RefPoint> ref(Nmpc::horizon() + 1);
-  for (int k = 0; k <= Nmpc::horizon(); ++k)
-    ref[k] = {s[kX] + kVref * params::kDt * k, 0.0, 0.0, kVref};
-  return ref;
-}
 
 double percentile(std::vector<double> v, double q) {
   std::sort(v.begin(), v.end());
@@ -40,8 +28,7 @@ double percentile(std::vector<double> v, double q) {
 
 TEST(ClosedLoop, AvoidsObstacleAndReturnsToLane) {
   Nmpc mpc;
-  State s{0.0, 0.5, 0.0, kVref,
-          0.0, 0.0, 0.0}; // start 0.5 m off the lane centre
+  State s = kStart;
   const double obstacle_r = kObstacle.radius - kHalfWidth - 0.3;
 
   std::vector<double> solve_ms, lat_err_after, lat_acc, jerk;

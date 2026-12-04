@@ -57,6 +57,13 @@ public:
     return status_;
   } // acados status of the last solve, 0 = success
 
+  // acados statistics of the last solve (one RTI step).
+  struct Stats {
+    int qp_iter;
+    double time_tot_ms, time_lin_ms, time_qp_ms;
+  };
+  Stats stats() const;
+
 private:
   nmpc_solver_capsule *capsule_;
   bool initialized_ = false;

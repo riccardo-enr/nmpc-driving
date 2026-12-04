@@ -31,6 +31,17 @@ target_include_directories(nmpc_driving
 target_link_libraries(nmpc_driving PUBLIC ${ACADOS_LIB} ${HPIPM_LIB} ${BLASFEO_LIB} m)
 set_target_properties(nmpc_driving PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Solve-time benchmark (issue #3). The BLASFEO target is the first TARGET_ define
+# in the installed blasfeo_target.h.
+file(STRINGS "${ACADOS_DIR}/include/blasfeo/include/blasfeo_target.h" BLASFEO_TARGET_LINE
+  REGEX "^#define TARGET_" LIMIT_COUNT 1)
+string(REGEX REPLACE "^#define TARGET_" "" BLASFEO_TARGET "${BLASFEO_TARGET_LINE}")
+add_executable(solve_bench bench/solve_bench.cpp)
+target_include_directories(solve_bench PRIVATE test "${GEN_DIR}")
+target_compile_definitions(solve_bench PRIVATE NMPC_BLASFEO_TARGET="${BLASFEO_TARGET}")
+target_link_libraries(solve_bench nmpc_driving)
+set_target_properties(solve_bench PROPERTIES BUILD_RPATH "${ACADOS_DIR}/lib")
+
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_closed_loop test/test_closed_loop.cpp TIMEOUT 120)

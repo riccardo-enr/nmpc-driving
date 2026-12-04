@@ -31,6 +31,10 @@ test = { cmd = """bash -c 'source /opt/ros/$ROS_DISTRO/setup.bash && colcon test
   --packages-select nmpc_driving --event-handlers console_direct+ \
   && colcon test-result --verbose'""", depends-on = ["build"] }
 
+# Solve-time benchmark (#3): docs/bench/<name>.csv; note = free text (e.g. Jetson power mode).
+bench = { cmd = """mkdir -p docs/bench && build/nmpc_driving/solve_bench \
+  docs/bench/{{ name }}.csv $(git describe --always --dirty) '{{ note }}'""", args = ["name", { arg = "note", default = "" }], depends-on = ["build"] }
+
 [dependencies]
 python = "3.12.*"
 casadi = "<=3.8.1"
