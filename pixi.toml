@@ -44,3 +44,21 @@ pyyaml = "*"
 
 [pypi-dependencies]
 acados_template = { path = "extern/acados/interfaces/acados_template", editable = true }
+
+# Learned lane segmentation (#25): CPU torch + ROS 2 Humble Python (RoboStack) in
+# one env, so the inference node can publish lane_mask to the box's ROS graph.
+[feature.vision]
+channels = ["conda-forge", "robostack-humble"]
+platforms = ["linux-64"]
+
+[feature.vision.dependencies]
+python = "3.11.*"
+ros-humble-rclpy = "*"
+ros-humble-sensor-msgs = "*"
+pytorch = { version = "*", build = "cpu*" }
+transformers = "*"
+pillow = "*"
+numpy = "*"
+
+[environments]
+vision = { features = ["vision"], no-default-feature = true }

@@ -8,3 +8,4 @@ src/nmpc_driving/generated/
 .clangd
 .claude/settings.local.json
 CLAUDE.local.md
+data/
