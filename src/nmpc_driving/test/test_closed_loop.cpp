@@ -175,3 +175,19 @@ TEST(Nmpc, RefusesUnstableSpeed) {
   EXPECT_THROW(mpc.solve(nan_vx, lane_reference(kStart), {}), std::invalid_argument);
   EXPECT_NO_THROW(mpc.solve(kStart, lane_reference(kStart), {}));
 }
+
+// #23: obstacle predictions are shifted like the reference; radius unchanged.
+TEST(ShiftPrediction, InterpolatesAndExtrapolates) {
+  const double dt = 0.05;
+  ObstaclePrediction pred;
+  for (int k = 0; k < 5; ++k) // crossing at 1 m/s in y
+    pred.push_back({40.0, -4.0 + dt * k, 2.0});
+  EXPECT_DOUBLE_EQ(shift_prediction(pred, 0.0, dt)[2].y, pred[2].y);
+  const auto s = shift_prediction(pred, 0.02, dt);
+  ASSERT_EQ(s.size(), pred.size());
+  for (std::size_t k = 0; k < s.size(); ++k) {
+    EXPECT_NEAR(s[k].y, -4.0 + dt * k + 0.02, 1e-12); // last: extrapolated
+    EXPECT_DOUBLE_EQ(s[k].x, 40.0);
+    EXPECT_DOUBLE_EQ(s[k].radius, 2.0);
+  }
+}

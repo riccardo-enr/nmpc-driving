@@ -102,27 +102,38 @@ stiffer than the old 80k guess; the solver now takes 5 RK4 steps per interval
 (Audibot body), was 0.9 m.
 
 Box car = the generated box car with the old parameters (#10, #13, #14);
-Audibot: min - max over 5 headless runs per scenario (`logs/runs-21-after-*.log`).
+Audibot: min - max over 5 headless runs per scenario (`logs/runs-21-after-*.log`;
+lane and crossing: `logs/runs-23/fix-*.log`).
 
 Reference age (#21): `nmpc_node` resamples the reference at
 (odom stamp - reference stamp) + k dt, so a reference built from an older odom
 sample no longer starts behind the car. Unshifted, 3 of 5 headless speed runs
 held 0.3-0.4 m/s low; in 4 instrumented low runs the solver saw the reference
 40-60 ms old (car 0.2-0.6 m past its first point). With the shift, lane and
-crossing finish at 10 m/s instead of 9.6, with higher lateral acceleration and
-jerk and about 7 cm less crossing clearance than the single #19 runs (cause not
-analysed).
+crossing finish at 10 m/s instead of 9.6.
+
+Obstacle age (#23): the shift removed a 0.2-0.45 m lag that had braked the car,
+so it now reaches the obstacle 3-6 % faster. Lateral acceleration rises about
+as v^2, and on crossing the solver then passes in front of the moving obstacle
+(4 of 5 runs) instead of behind it. The obstacle circles were as old as the
+reference but not shifted, so in front of the obstacle the car kept 0.32-0.35 m
+clearance. `nmpc_node` now resamples them the same way (obstacle odom stamp,
+`shift_prediction`), and clearance is back in the before-#21 range (0.341 -
+0.405 m over 5 runs). Lateral acceleration and jerk overlap the before-#21
+ranges and stay a little higher on lane, from the higher speed. Lane jerk
+varies 1-2 m/s^3 between identical 5-run batches. `log_ticks:=true` prints one
+`TICK` line per solve (input ages, x0, ref[0], obstacle 0, command).
 
 | Scenario | Run              | min clearance [m] | lateral RMS [m] | max lat. accel [m/s^2] | p95 lat. jerk [m/s^3] | final speed [m/s] |
 | -------- | ---------------- | ----------------- | --------------- | ---------------------- | --------------------- | ----------------- |
 | lane     | gtest, box car   | 0.355             | 0.109           | 4.37                   | 8.22                  | 10.00             |
 | lane     | gtest, Audibot   | 0.354             | 0.079           | 5.05                   | 8.09                  | 10.00             |
 | lane     | Gazebo, box car  | 0.31              | 0.03            | 3.9 - 4.3              | 7.9 - 8.1             | 9.59 - 9.60       |
-| lane     | Gazebo, Audibot  | 0.349 - 0.377     | 0.069 - 0.074   | 5.14 - 5.66            | 9.2 - 11.9            | 9.99 - 10.02      |
+| lane     | Gazebo, Audibot  | 0.352 - 0.370     | 0.068 - 0.072   | 5.53 - 6.10            | 10.0 - 12.4           | 10.01 - 10.02     |
 | crossing | gtest, box car   | 0.353             |                 |                        |                       |                   |
 | crossing | gtest, Audibot   | 0.351             |                 |                        |                       |                   |
 | crossing | Gazebo, box car  | 0.36              | 0.03            | 3.1 - 3.3              | 6.7 - 7.4             | 9.64 - 9.67       |
-| crossing | Gazebo, Audibot  | 0.307 - 0.319     | 0.059 - 0.064   | 4.53 - 5.51            | 8.1 - 9.2             | 10.02             |
+| crossing | Gazebo, Audibot  | 0.348 - 0.379     | 0.062 - 0.068   | 4.62 - 5.79            | 8.6 - 12.4            | 10.02             |
 
 | Scenario    | Car     | high / low hold [m/s] | lateral RMS / max [m] | heading err max [rad] | peak lat. accel [m/s^2] | speed err RMS [m/s] |
 | ----------- | ------- | --------------------- | --------------------- | --------------------- | ----------------------- | ------------------- |

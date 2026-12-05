@@ -440,7 +440,6 @@ class Scenario(Node):
                 f"run start at x = {x:.2f} m, y = {y:.2f} m, v = {vx:.2f} m/s"
             )
 
-        stamp = self.get_clock().now().to_msg()
         ref = Reference()
         ref.header.stamp = self.car.header.stamp  # nmpc_node shifts by its age (#21)
         k = self.kpi
@@ -518,7 +517,7 @@ class Scenario(Node):
             ]
         )
         obs = ObstaclePredictions(obstacles=[pred])
-        obs.header.stamp = stamp
+        obs.header.stamp = self.obs.header.stamp  # nmpc_node shifts by its age (#23)
         self.obs_pub.publish(obs)
 
         k["clearance"] = min(
