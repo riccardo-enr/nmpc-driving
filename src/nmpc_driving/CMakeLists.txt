@@ -58,6 +58,7 @@ target_link_libraries(nmpc_node nmpc_driving)
 ament_target_dependencies(nmpc_node ${NODE_DEPS})
 set_target_properties(nmpc_node PROPERTIES BUILD_RPATH "${ACADOS_DIR}/lib" INSTALL_RPATH "${ACADOS_DIR}/lib")
 install(TARGETS nmpc_node DESTINATION lib/${PROJECT_NAME})
+install(FILES config/vehicle.yaml DESTINATION share/${PROJECT_NAME}/config)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
@@ -73,7 +74,7 @@ if(BUILD_TESTING)
   ament_target_dependencies(fake_plant ${NODE_DEPS})
   set_target_properties(fake_plant PROPERTIES BUILD_RPATH "${ACADOS_DIR}/lib")
   add_launch_test(test/test_node_launch.py TIMEOUT 60
-    ENV NMPC_NODE=$<TARGET_FILE:nmpc_node> FAKE_PLANT=$<TARGET_FILE:fake_plant>)
+    ENV ROS_DOMAIN_ID=41 NMPC_NODE=$<TARGET_FILE:nmpc_node> FAKE_PLANT=$<TARGET_FILE:fake_plant>)
 endif()
 
 ament_package()
