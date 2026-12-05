@@ -4,7 +4,7 @@ project(nmpc_driving_gazebo)
 find_package(ament_cmake REQUIRED)
 
 install(DIRECTORY launch models worlds DESTINATION share/${PROJECT_NAME})
-install(PROGRAMS scripts/cmd_adapter.py scripts/scenario_node.py
+install(PROGRAMS scripts/cmd_adapter.py scripts/scenario_node.py scripts/step_steer.py
   DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
@@ -13,6 +13,7 @@ if(BUILD_TESTING)
   add_launch_test(test/test_sim_launch.py TIMEOUT 360 ENV ROS_DOMAIN_ID=42)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_speed_profile test/test_speed_profile.py)
+  ament_add_pytest_test(test_step_steer test/test_step_steer.py)
 endif()
 
 ament_package()

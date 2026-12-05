@@ -110,7 +110,9 @@ def build_ocp(cfg: dict) -> AcadosOcp:
     so.hessian_approx = "GAUSS_NEWTON"
     so.integrator_type = "ERK"
     so.sim_method_num_stages = 4
-    so.sim_method_num_steps = 1
+    # tire time constant m vx / (cf + cr) is ~9 ms at 10 m/s (#19 fit): 5 steps
+    # (h = 10 ms) keep RK4 stable for vx >= ~3.9 m/s, 1 step was unstable
+    so.sim_method_num_steps = 5
 
     ocp.name = NAME  # else acados names files ocp_<model>_<hash>
     ocp.code_gen_options.code_export_directory = str(OUT)

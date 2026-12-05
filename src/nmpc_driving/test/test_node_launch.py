@@ -23,8 +23,8 @@ from nmpc_driving_msgs.msg import Reference
 REF_DELAY = 2.0  # s, reference held back by the fake plant
 RUN_TIME = REF_DELAY + 9.0  # s, the scenario lasts 8 s from the first cmd
 RATE_HZ, RATE_TOL = 20.0, 0.05
-# lane scenario (test/scenario.hpp): obstacle at (40, 0), 1 m radius, 0.9 m half-width
-OBSTACLE_X, OBSTACLE_Y, OBSTACLE_R, HALF_WIDTH = 40.0, 0.0, 1.0, 0.9
+# lane scenario (test/scenario.hpp): obstacle at (40, 0), 1 m radius, 0.98 m half-width
+OBSTACLE_X, OBSTACLE_Y, OBSTACLE_R, HALF_WIDTH = 40.0, 0.0, 1.0, 0.98
 
 
 @pytest.mark.launch_test

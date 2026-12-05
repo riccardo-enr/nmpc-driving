@@ -12,7 +12,7 @@ namespace nmpc_driving::test {
 
 constexpr double kVref = 10.0;     // m/s
 constexpr double kSimTime = 8.0;   // s
-constexpr double kHalfWidth = 0.9; // m, vehicle half-width
+constexpr double kHalfWidth = 0.98; // m, Audibot body half-width (#19)
 const Obstacle kObstacle{40.0, 0.0,
                          1.0 + kHalfWidth + 0.3}; // 1 m obstacle, 0.3 m buffer
 const State kStart{0.0, 0.5, 0.0, kVref,

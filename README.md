@@ -71,28 +71,60 @@ published.
 
 ## Gazebo
 
-Closed loop against a Gazebo Fortress car (`src/nmpc_driving_gazebo`): the same
-lane and crossing scenarios as the gtest, with Gazebo's contact physics instead
-of the solver's linear tires.
+Closed loop against the Audibot (Audi R8, [robustify/audibot](https://github.com/robustify/audibot),
+BSD-2-Clause, vendored in `models/audibot`) in Gazebo Fortress (`src/nmpc_driving_gazebo`):
+the same lane and crossing scenarios as the gtest, plus speed, curve and
+curve_aware, with Gazebo's contact physics instead of the solver's linear tires.
 
 ```sh
-ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane      # or crossing; gui:=false for headless
+ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane      # or crossing | speed | curve | curve_aware; gui:=false for headless
 ```
 
-The car is rendered from `vehicle.yaml` and driven by the built-in
-`AckermannSteering` system. `cmd_adapter` ramps it to 10 m/s, then turns `cmd`
+The car is driven by the built-in `AckermannSteering` system (Audibot's own
+plugin needs gz-sim Harmonic). `cmd_adapter` ramps it to 10 m/s, then turns `cmd`
 into the plugin's speed and yaw-rate command; `scenario_node` starts the run
 when the car passes x = 0, publishes the reference and obstacle prediction, and
-prints the KPIs after 8 s. `pixi run test` runs both scenarios headless and
-checks clearance >= 0, no acados status warning, `cmd` at 20 Hz +/- 5 %, final
-speed 10 +/- 0.5 m/s and real-time factor >= 0.9.
+prints the KPIs. `pixi run test` runs all five scenarios headless and checks
+clearance >= 0, no acados status warning, `cmd` at 20 Hz +/- 5 %, final speed
+10 +/- 0.5 m/s, real-time factor >= 0.9, and the speed/curve limits.
 
-| Scenario | Run    | min clearance [m] | lateral RMS [m] | max lat. accel [m/s^2] | p95 lat. jerk [m/s^3] | final speed [m/s] |
-| -------- | ------ | ----------------- | --------------- | ---------------------- | --------------------- | ----------------- |
-| lane     | gtest  | 0.355             | 0.109           | 4.37                   | 8.22                  | 10.00             |
-| lane     | Gazebo | 0.31              | 0.03            | 3.9 - 4.3              | 7.9 - 8.1             | 9.59 - 9.60       |
-| crossing | gtest  | 0.353             |                 |                        |                       |                   |
-| crossing | Gazebo | 0.36              | 0.03            | 3.1 - 3.3              | 6.7 - 7.4             | 9.64 - 9.67       |
+Vehicle model (#19): `vehicle.yaml` mass, yaw inertia, lf and lr are summed
+from the Audibot SDF (derivation in the file). The cornering stiffness comes
+from a step-steer run (`scenario:=step_steer`: open loop, 9 left-turn points at
+6-10 m/s and 1.5-3.5 m/s^2, per-axle least squares on the steady-state slip
+angles, [docs/sysid/step_steer-audibot.csv](docs/sysid/step_steer-audibot.csv)):
+cf = 741k, cr = 1.18M N/rad (R^2 0.82 / 0.88). Gazebo's rigid wheel
+contact is near-kinematic (slip ~1e-3 rad), so the tires are about 10x
+stiffer than the old 80k guess; the solver now takes 5 RK4 steps per interval
+(1 step was unstable), which raised the gtest solve time from 1.0 to 2.8 ms p50
+(p99 4.4 ms, budget 10 ms). Half-width for clearance and keep-out: 0.98 m
+(Audibot body), was 0.9 m.
+
+Box car = the generated box car with the old parameters (#10, #13, #14);
+Audibot = `logs/test-19.log`, one headless run each.
+
+| Scenario | Run              | min clearance [m] | lateral RMS [m] | max lat. accel [m/s^2] | p95 lat. jerk [m/s^3] | final speed [m/s] |
+| -------- | ---------------- | ----------------- | --------------- | ---------------------- | --------------------- | ----------------- |
+| lane     | gtest, box car   | 0.355             | 0.109           | 4.37                   | 8.22                  | 10.00             |
+| lane     | gtest, Audibot   | 0.354             | 0.079           | 5.05                   | 8.09                  | 10.00             |
+| lane     | Gazebo, box car  | 0.31              | 0.03            | 3.9 - 4.3              | 7.9 - 8.1             | 9.59 - 9.60       |
+| lane     | Gazebo, Audibot  | 0.351             | 0.080           | 5.08                   | 8.97                  | 9.66              |
+| crossing | gtest, box car   | 0.353             |                 |                        |                       |                   |
+| crossing | gtest, Audibot   | 0.351             |                 |                        |                       |                   |
+| crossing | Gazebo, box car  | 0.36              | 0.03            | 3.1 - 3.3              | 6.7 - 7.4             | 9.64 - 9.67       |
+| crossing | Gazebo, Audibot  | 0.385             | 0.073           | 3.88                   | 6.73                  | 9.58              |
+
+| Scenario    | Car     | high / low hold [m/s] | lateral RMS / max [m] | heading err max [rad] | peak lat. accel [m/s^2] | speed err RMS [m/s] |
+| ----------- | ------- | --------------------- | --------------------- | --------------------- | ----------------------- | ------------------- |
+| speed       | box car | 9.87 / 5.88           |                       |                       |                         | 0.180               |
+| speed       | Audibot | 10.02 / 5.97          |                       |                       |                         | 0.091               |
+| curve       | box car | 9.85 / 5.88           | 0.060 / 0.144         | 0.094                 | 1.42                    | 0.188               |
+| curve       | Audibot | 9.62 / 5.79           | 0.061 / 0.158         | 0.075                 | 1.37                    | 0.327               |
+| curve_aware | box car | 9.96 / 7.07           | 0.092 / 0.188         | 0.101                 | 2.08                    | 0.115               |
+| curve_aware | Audibot | 10.03 / 7.13          | 0.056 / 0.145         | 0.081                 | 2.12                    | 0.106               |
+
+Clearances are measured to the half-width each run used (0.9 m box car, 0.98 m
+Audibot), so the Audibot keeps about 8 cm more real gap at the same number.
 
 Curve-aware speed (#15): same route (straight, 90 deg left bend of R = 25.5 m,
 straight), headless runs. Fixed-target is the #14 profile (10 -> 6 -> 10 m/s by
@@ -110,7 +142,7 @@ Curve-aware drives the bend 1.2 m/s faster and finishes the same 142 m 1.8 s (10
 %) sooner, at the cost of the full lateral budget (2.08 vs 2.0 m/s^2) and
 slightly larger tracking error, still inside the curve test limits.
 
-Gazebo ranges are over two headless runs. Fortress quirks the setup works
+Box-car Gazebo ranges are over two headless runs. Fortress quirks the setup works
 around: the plugin's velocity and acceleration limits also clamp the yaw-rate
 command (so none are set), its steering is a fixed gain of 1/s (the adapter
 commands measured angle + steer_rate x 1 s), and its wheel odometry shares the
@@ -127,7 +159,8 @@ the closed-loop lane scenario 20 times (3200 solves, N = 40) and writes
 | AMD Ryzen 7 7840U | X64_INTEL_HASWELL | default governor | 0.98     | 2.13     | 3.32     | 0.33 / 0.62           | [pc-ryzen7840u](docs/bench/pc-ryzen7840u.csv) |
 | Jetson Orin       | pending (#3)      |                  |          |          |          |                       |                                               |
 
-QP iterations: mean 5.2, max 13 (cap 50). The benchmark prints how many solves
+The PC row predates #19 (box-car model, 1 RK4 step); the Audibot solver with 5
+steps measured 2.8 / 4.4 ms p50 / p99 in the gtest. QP iterations: mean 5.2, max 13 (cap 50). The benchmark prints how many solves
 reach the cap; it should stay 0.
 
 ## License

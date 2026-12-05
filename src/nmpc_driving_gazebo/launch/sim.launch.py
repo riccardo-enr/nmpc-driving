@@ -1,10 +1,12 @@
 """Closed-loop NMPC in Gazebo Fortress (#10).
 
-ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane|crossing|speed|curve|curve_aware gui:=true|false [log_file:=path.csv]
+ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane|crossing|speed|curve|curve_aware|step_steer gui:=true|false [log_file:=path.csv]
   speed profile (#13, also curve #14): [v_high:=10.0 v_low:=6.0 accel:=1.5 brake:=2.0 hold:=40.0]
   curve_aware (#15): same route as curve, [a_lat:=2.0] lateral acceleration budget, m/s^2
+  step_steer (#19): no NMPC, step_steer.py drives cmd_vel and fits the cornering stiffness
 
-Renders the car from nmpc_driving/config/vehicle.yaml, spawns it at
+Spawns the Audibot car (models/audibot, steering limit from
+nmpc_driving/config/vehicle.yaml) at
 (-17, 0.5) (it reaches 10 m/s near x = 0) and the obstacle at (40, 0) or
 (40, -4) (speed #13 and curve #14 scenarios: no obstacle), and starts the bridge, nmpc_node, cmd_adapter and scenario_node.
 The launch shuts down when the scenario ends. With the GUI, the camera follows
@@ -36,60 +38,15 @@ from launch_ros.actions import Node
 CAR_START = (-17.0, 0.5)
 # speed scenario (#13): m/s, m/s, m/s^2, m/s^2 (magnitude), m per hold
 PROFILE_ARGS = {"v_high": "10.0", "v_low": "6.0", "accel": "1.5", "brake": "2.0", "hold": "40.0", "a_lat": "2.0"}
-OBSTACLE_START = {"lane": (40.0, 0.0), "crossing": (40.0, -4.0), "speed": None, "curve": None, "curve_aware": None}
-WHEEL_RADIUS, WHEEL_WIDTH, WHEEL_MASS = 0.3, 0.2, 20.0
-TRACK = 1.6  # m
-
-WHEEL = """
-    <link name="{name}">
-      <pose>{x} {y} 0 -1.5707963 0 0</pose>
-      <inertial><mass>{m}</mass><inertia><ixx>{ixx}</ixx><iyy>{ixx}</iyy><izz>{izz}</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
-      <collision name="collision">
-        <geometry><cylinder><radius>{r}</radius><length>{w}</length></cylinder></geometry>
-        <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
-      </collision>
-      <visual name="visual">
-        <geometry><cylinder><radius>{r}</radius><length>{w}</length></cylinder></geometry>
-        <material><ambient>0.1 0.1 0.1 1</ambient><diffuse>0.1 0.1 0.1 1</diffuse></material>
-      </visual>
-    </link>"""
+OBSTACLE_START = {"lane": (40.0, 0.0), "crossing": (40.0, -4.0), "speed": None, "curve": None, "curve_aware": None, "step_steer": None}
+SPAWN_Z = 0.02  # m, model origin at ground height (wheel bottoms at 0.001 m)
 
 
 def render_car(cfg: dict) -> str:
-    veh, lim = cfg["vehicle"], cfg["limits"]
-    lf, lr, ht = veh["lf"], veh["lr"], TRACK / 2
-    corners = {
-        "front_left_wheel": (lf, ht),
-        "front_right_wheel": (lf, -ht),
-        "rear_left_wheel": (-lr, ht),
-        "rear_right_wheel": (-lr, -ht),
-    }
-    wheel_ixx = WHEEL_MASS * (3 * WHEEL_RADIUS**2 + WHEEL_WIDTH**2) / 12
-    wheels = "".join(
-        WHEEL.format(name=n, x=x, y=y, m=WHEEL_MASS, ixx=wheel_ixx,
-                     izz=WHEEL_MASS * WHEEL_RADIUS**2 / 2, r=WHEEL_RADIUS, w=WHEEL_WIDTH)
-        for n, (x, y) in corners.items()
-    )
-    # chassis gets the rest of the mass and yaw inertia (2 kg of steering links)
-    m = veh["mass"] - 4 * WHEEL_MASS - 2.0
-    izz = veh["yaw_inertia"] - sum(WHEEL_MASS * (x * x + y * y) for x, y in corners.values())
-    body = lf + lr + 1.6
-    template = Path(get_package_share_directory("nmpc_driving_gazebo"), "models", "car.sdf.in")
-    return Template(template.read_text()).substitute(
-        chassis_mass=m,
-        chassis_ixx=m * (1.8**2 + 1.0**2) / 12,
-        chassis_iyy=m * (body**2 + 1.0**2) / 12,
-        chassis_izz=izz,
-        body_length=body,
-        lf=lf,
-        half_track=ht,
-        track=TRACK,
-        wheels=wheels,
-        steer=lim["steer"],
-        plugin_steering_limit=math.asin(math.tan(lim["steer"])),
-        wheel_base=lf + lr,
-        wheel_radius=WHEEL_RADIUS,
-    )
+    steer = cfg["limits"]["steer"]
+    model = Path(get_package_share_directory("nmpc_driving_gazebo"), "models", "audibot")
+    return Template((model / "model.sdf.in").read_text()).substitute(
+        meshes=model / "meshes", steer=steer, plugin_steering_limit=math.asin(math.tan(steer)))
 
 
 def setup(context):
@@ -116,7 +73,7 @@ def setup(context):
     spawn_car = Node(
         package="ros_gz_sim", executable="create", output="screen",
         arguments=["-world", "road", "-name", "car", "-string", render_car(cfg),
-                   "-x", str(CAR_START[0]), "-y", str(CAR_START[1]), "-z", str(WHEEL_RADIUS + 0.02)],
+                   "-x", str(CAR_START[0]), "-y", str(CAR_START[1]), "-z", str(SPAWN_Z)],
     )
     spawn_obstacle = []
     if OBSTACLE_START[scenario] is not None:
@@ -151,6 +108,10 @@ def setup(context):
         parameters=[{"scenario": scenario, "log_file": log_file, "draw_route": gui, **profile}],
     )
     actions = [partition, gz, spawn_car, *spawn_obstacle, bridge, nmpc, adapter, scenario_node]
+    if scenario == "step_steer":  # step_steer.py is the only cmd_vel publisher
+        scenario_node = Node(package="nmpc_driving_gazebo", executable="step_steer.py", output="screen",
+                             parameters=[{"log_file": log_file}])
+        actions = [partition, gz, spawn_car, bridge, scenario_node]
     actions.append(RegisterEventHandler(OnProcessExit(
         target_action=scenario_node, on_exit=[EmitEvent(event=Shutdown(reason="scenario done"))])))
     if gui:
@@ -166,7 +127,7 @@ def setup(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("scenario", default_value="lane", description="lane | crossing | speed | curve | curve_aware"),
+        DeclareLaunchArgument("scenario", default_value="lane", description="lane | crossing | speed | curve | curve_aware | step_steer"),
         DeclareLaunchArgument("log_file", default_value="", description="speed: CSV log of v, v_ref, accel_cmd"),
         DeclareLaunchArgument("gui", default_value="true", description="show the Gazebo GUI"),
         *[DeclareLaunchArgument(k, default_value=v, description="speed profile") for k, v in PROFILE_ARGS.items()],

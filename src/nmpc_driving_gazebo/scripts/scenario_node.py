@@ -58,7 +58,7 @@ from nmpc_driving_msgs.msg import (
 )
 
 V_REF = 10.0  # m/s, as test/scenario.hpp
-HALF_WIDTH = 0.9  # m
+HALF_WIDTH = 0.98  # m, Audibot body (collision mesh, #19)
 OBSTACLE_R = 1.0  # m, model radius
 KEEP_OUT = OBSTACLE_R + HALF_WIDTH + 0.3  # m, solver keep-out radius (0.3 m buffer)
 CROSSING_VY = 1.0  # m/s
