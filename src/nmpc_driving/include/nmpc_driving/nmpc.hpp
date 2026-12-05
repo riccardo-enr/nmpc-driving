@@ -42,11 +42,6 @@ public:
   Nmpc(const Nmpc &) = delete;
   Nmpc &operator=(const Nmpc &) = delete;
 
-  // ERK nodes (5 RK4 steps of 10 ms) are stable only for vx >= this (#24);
-  // below it the QP data turns non-finite and HPIPM never returns. Recompute
-  // when dt, the step count or cf/cr change.
-  static constexpr double kMinStableVx = 5.85; // m/s
-
   static int horizon();
   static int max_obstacles();
 
@@ -57,7 +52,7 @@ public:
 
   // ref and every obstacle prediction must have horizon() + 1 points; extra
   // obstacles beyond max_obstacles() are ignored. Throws std::invalid_argument
-  // if x0's vx is below kMinStableVx (no solve).
+  // if x0's vx is below limits.vx_min (no solve: slip model singular, #24).
   Input solve(const State &x0, const std::vector<RefPoint> &ref,
               const std::vector<ObstaclePrediction> &obstacles);
 

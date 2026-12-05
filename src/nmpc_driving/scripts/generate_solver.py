@@ -57,6 +57,8 @@ def bicycle_model(veh: dict, n_obs: int) -> AcadosModel:
     model.u = ca.vertcat(accel, steer_rate)
     model.p = p
     model.f_expl_expr = f
+    model.xdot = ca.SX.sym("xdot", 7)
+    model.f_impl_expr = model.xdot - f  # implicit integrators (#29)
     model.con_h_expr = ca.vertcat(*h)
     return model
 
@@ -108,12 +110,14 @@ def build_ocp(cfg: dict) -> AcadosOcp:
     so.nlp_solver_type = "SQP_RTI"
     so.qp_solver = "PARTIAL_CONDENSING_HPIPM"
     so.hessian_approx = "GAUSS_NEWTON"
-    so.integrator_type = "ERK"
-    so.sim_method_num_stages = 4
-    # tire time constant m vx / (cf + cr) is ~9 ms at 10 m/s (#19 fit): 5 steps
-    # (h = 10 ms) keep RK4 stable for vx >= 5.85 m/s (max|eig| of the node
-    # Jacobian <= 1, #24), 1 step was unstable. Slower: NaN QP data, HPIPM hangs.
-    so.sim_method_num_steps = 5
+    # tire time constant m vx / (cf + cr) is ~9 ms at 10 m/s (#19 fit) and
+    # shrinks with vx: explicit RK4 (5 steps of 10 ms) was unstable below
+    # 5.85 m/s (NaN QP data, HPIPM hung, #24). Radau IIA is L-stable at any
+    # step: one 50 ms step per node, stable down to vx_min, p99 3.7 ms (#29).
+    so.integrator_type = "IRK"
+    so.collocation_type = "GAUSS_RADAU_IIA"
+    so.sim_method_num_stages = 2
+    so.sim_method_num_steps = 1
 
     ocp.name = NAME  # else acados names files ocp_<model>_<hash>
     ocp.code_gen_options.code_export_directory = str(OUT)
@@ -134,6 +138,7 @@ def write_params_header(cfg: dict) -> None:
         "kSteerRateMax": lim["steer_rate"],
         "kAccelMin": lim["accel_min"],
         "kAccelMax": lim["accel_max"],
+        "kVxMin": lim["vx_min"],
         "kDt": mpc["dt"],
     }
     lines = [
