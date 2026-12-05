@@ -10,7 +10,8 @@ built on [acados](https://github.com/acados/acados) and packaged as a ROS 2
   rate, steer angle)
 - Input: `u = [accel, steer_rate]`
 - Tires: linear cornering stiffness, slip angles from `atan2` (valid for
-  `vx >= vx_min`)
+  `vx >= vx_min` = 6 m/s: below 5.85 m/s the RK4 nodes are unstable and the
+  solve would never return, so `Nmpc::solve` refuses it, #24)
 - Obstacles: up to `max_obstacles` keep-out circles `[ox, oy, R]`, one per
   shooting node (a predicted trajectory, so moving obstacles work;
   `Nmpc::stationary()` repeats one circle for a static obstacle), enforced as
@@ -159,8 +160,10 @@ projects the lane mask (`lane_mask` topic) onto the ground, fits a cubic to the
 midpoints of the two lines, continues it at the end curvature and publishes the
 reference at the constant `speed`, stamped with the image time. Odometry places
 the path in the world frame. The GUI shows both camera images and the fitted
-path (yellow). Keep `speed` >= ~4 m/s (the RK4 stability floor in
-`generate_solver.py`). Headless runs, lateral error against the true route:
+path (yellow). Keep `speed` >= 6 m/s (`vx_min`; below 5.85 m/s `Nmpc::solve`
+refuses to solve, #24). The car starts from rest: `nmpc_node` publishes nothing
+until the `cmd_adapter` launch ramp passes 5.85 m/s. Headless runs, lateral
+error against the true route:
 
 | speed [m/s] | lateral RMS / max [m] | heading err max [rad] | peak lat. accel [m/s^2] |
 | ----------- | --------------------- | --------------------- | ----------------------- |
