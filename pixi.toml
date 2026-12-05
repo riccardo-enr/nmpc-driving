@@ -55,10 +55,21 @@ platforms = ["linux-64"]
 python = "3.11.*"
 ros-humble-rclpy = "*"
 ros-humble-sensor-msgs = "*"
-pytorch = { version = "*", build = "cpu*" }
 transformers = "*"
 pillow = "*"
 numpy = "*"
 
+[feature.cpu.dependencies]
+pytorch = { version = "*", build = "cpu*" }
+
+[feature.cuda]
+channels = ["conda-forge", "robostack-humble"]
+platforms = ["linux-64"]
+system-requirements = { cuda = "12" }
+
+[feature.cuda.dependencies]
+pytorch = { version = "*", build = "cuda*" }
+
 [environments]
-vision = { features = ["vision"], no-default-feature = true }
+vision = { features = ["vision", "cpu"], no-default-feature = true }
+vision-cuda = { features = ["vision", "cuda"], no-default-feature = true }

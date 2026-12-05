@@ -1,6 +1,6 @@
 """Run named curve_camera configs one after another and collect their KPI lines (#25).
 
-pixi run -e vision python vision/runs.py <set> [model] [--out results.csv]
+pixi run -e vision-cuda python vision/runs.py <set> [model] [--out results.csv]
   set: baseline (ground truth on the held-out variants), collect (dataset runs),
        eval (held-out variants with a learned model: mask:=learned + infer.py)
 
@@ -15,6 +15,7 @@ import csv
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -106,11 +107,7 @@ def launch(name: str, args: dict, domain: int, log: Path, model: str | None):
                 "-s",
                 "INT",
                 "130",
-                "pixi",
-                "run",
-                "-e",
-                "vision",
-                "python",
+                sys.executable,  # the pixi env runs.py runs in
                 str(ROOT / "vision" / "infer.py"),
                 model,
             ],

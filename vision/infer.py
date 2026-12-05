@@ -1,6 +1,6 @@
 """Learned lane mask node (#25): front_camera (rgb8) -> lane_mask (mono8, 0/1).
 
-pixi run -e vision python vision/infer.py <model>
+pixi run -e vision-cuda python vision/infer.py <model>
   model: `threshold` (white pixels, the pipeline check) or a checkpoint from
   vision/train.py (cnn or segformer, recorded in the checkpoint).
 
@@ -20,6 +20,7 @@ from sensor_msgs.msg import Image
 
 torch.set_num_threads(2)  # leave the CPU to Gazebo and nmpc_node
 SIZE = (180, 320)  # training image size (h, w)
+DEV = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 def load(model: str):
@@ -28,13 +29,15 @@ def load(model: str):
         return lambda rgb: (rgb.min(axis=2) > 200) & (np.arange(rgb.shape[0])[:, None] > 64)  # below the horizon
     from models import load_checkpoint
 
-    net = load_checkpoint(model).eval()
+    net = load_checkpoint(model).to(DEV).eval()
 
     def run(rgb):
-        x = torch.from_numpy(rgb).permute(2, 0, 1)[None].float() / 255.0
+        x = torch.from_numpy(rgb).permute(2, 0, 1)[None].to(DEV).float() / 255.0
         with torch.no_grad():
-            return (net(x)[0].argmax(0) == 1).numpy()
+            return (net(x)[0].argmax(0) == 1).cpu().numpy()
 
+    print(f"lane_infer: {model} on {DEV}", flush=True)
+    run(np.zeros((*SIZE, 3), np.uint8))  # warm-up: the first CUDA call is slow
     return run
 
 

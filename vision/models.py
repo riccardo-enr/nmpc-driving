@@ -26,9 +26,7 @@ class SmallCNN(nn.Module):
 
     def __init__(self, ch=(16, 32, 64, 128)):
         super().__init__()
-        self.down = nn.ModuleList(
-            [block(3, ch[0])] + [block(a, b) for a, b in pairwise(ch)]
-        )
+        self.down = nn.ModuleList([block(3, ch[0])] + [block(a, b) for a, b in pairwise(ch)])
         self.up = nn.ModuleList([block(b + a, a) for a, b in pairwise(ch)][::-1])
         self.head = nn.Conv2d(ch[0], 2, 1)
 
@@ -41,9 +39,7 @@ class SmallCNN(nn.Module):
             x = u(
                 torch.cat(
                     [
-                        F.interpolate(
-                            x, size=s.shape[-2:], mode="bilinear", align_corners=False
-                        ),
+                        F.interpolate(x, size=s.shape[-2:], mode="bilinear", align_corners=False),
                         s,
                     ],
                     1,
@@ -67,18 +63,15 @@ class SegFormer(nn.Module):
                 SEGFORMER, num_labels=2, ignore_mismatched_sizes=True
             )
         else:  # from a checkpoint: architecture only, weights loaded after
-            self.net = SegformerForSemanticSegmentation(
-                SegformerConfig.from_dict(config)
-            )
+            self.net = SegformerForSemanticSegmentation(SegformerConfig.from_dict(config))
 
     def forward(self, x):
         # 2x upscale first: the 1/4-resolution output is then 1/2 of the label
         # size, else 1-3 px lane lines cap lane IoU near 0.5 (#25)
         up = F.interpolate(x, scale_factor=2, mode="bilinear", align_corners=False)
-        logits = self.net(pixel_values=(up - self.MEAN) / self.STD).logits
-        return F.interpolate(
-            logits, size=x.shape[-2:], mode="bilinear", align_corners=False
-        )
+        mean, std = self.MEAN.to(up.device), self.STD.to(up.device)
+        logits = self.net(pixel_values=(up - mean) / std).logits
+        return F.interpolate(logits, size=x.shape[-2:], mode="bilinear", align_corners=False)
 
 
 def build(kind: str, config=None) -> nn.Module:
