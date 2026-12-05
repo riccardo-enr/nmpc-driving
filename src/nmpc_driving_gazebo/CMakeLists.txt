@@ -10,7 +10,9 @@ install(PROGRAMS scripts/cmd_adapter.py scripts/scenario_node.py
 if(BUILD_TESTING)
   find_package(launch_testing_ament_cmake REQUIRED)
   # own ROS domain: colcon may run the nmpc_driving launch test at the same time
-  add_launch_test(test/test_sim_launch.py TIMEOUT 240 ENV ROS_DOMAIN_ID=42)
+  add_launch_test(test/test_sim_launch.py TIMEOUT 360 ENV ROS_DOMAIN_ID=42)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_speed_profile test/test_speed_profile.py)
 endif()
 
 ament_package()

@@ -1,10 +1,11 @@
 """Closed-loop NMPC in Gazebo Fortress (#10).
 
-ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane|crossing gui:=true|false
+ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane|crossing|speed gui:=true|false [log_file:=path.csv]
+  speed profile (#13): [v_high:=10.0 v_low:=6.0 accel:=1.5 brake:=2.0 hold:=40.0]
 
 Renders the car from nmpc_driving/config/vehicle.yaml, spawns it at
 (-17, 0.5) (it reaches 10 m/s near x = 0) and the obstacle at (40, 0) or
-(40, -4), and starts the bridge, nmpc_node, cmd_adapter and scenario_node.
+(40, -4) (speed scenario, #13: no obstacle), and starts the bridge, nmpc_node, cmd_adapter and scenario_node.
 Without the GUI the launch shuts down when the scenario ends.
 """
 
@@ -30,7 +31,9 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 CAR_START = (-17.0, 0.5)
-OBSTACLE_START = {"lane": (40.0, 0.0), "crossing": (40.0, -4.0)}
+# speed scenario (#13): m/s, m/s, m/s^2, m/s^2 (magnitude), m per hold
+PROFILE_ARGS = {"v_high": "10.0", "v_low": "6.0", "accel": "1.5", "brake": "2.0", "hold": "40.0"}
+OBSTACLE_START = {"lane": (40.0, 0.0), "crossing": (40.0, -4.0), "speed": None}
 WHEEL_RADIUS, WHEEL_WIDTH, WHEEL_MASS = 0.3, 0.2, 20.0
 TRACK = 1.6  # m
 
@@ -96,7 +99,8 @@ def setup(context):
         Path(get_package_share_directory("nmpc_driving"), "config", "vehicle.yaml").read_text()
     )
     world = share / "worlds" / "road.sdf"
-    ox, oy = OBSTACLE_START[scenario]
+    log_file = LaunchConfiguration("log_file").perform(context)
+    profile = {k: float(LaunchConfiguration(k).perform(context)) for k in PROFILE_ARGS}
 
     # Own gz-transport partition per launch: a leftover server from another run
     # cannot publish into this one. ign is started without a shell (unlike
@@ -111,11 +115,14 @@ def setup(context):
         arguments=["-world", "road", "-name", "car", "-string", render_car(cfg),
                    "-x", str(CAR_START[0]), "-y", str(CAR_START[1]), "-z", str(WHEEL_RADIUS + 0.02)],
     )
-    spawn_obstacle = Node(
-        package="ros_gz_sim", executable="create", output="screen",
-        arguments=["-world", "road", "-name", "obstacle", "-file", str(share / "models" / "obstacle.sdf"),
-                   "-x", str(ox), "-y", str(oy), "-z", "0.76"],
-    )
+    spawn_obstacle = []
+    if OBSTACLE_START[scenario] is not None:
+        ox, oy = OBSTACLE_START[scenario]
+        spawn_obstacle = [Node(
+            package="ros_gz_sim", executable="create", output="screen",
+            arguments=["-world", "road", "-name", "obstacle", "-file", str(share / "models" / "obstacle.sdf"),
+                       "-x", str(ox), "-y", str(oy), "-z", "0.76"],
+        )]
     bridge = Node(
         package="ros_gz_bridge", executable="parameter_bridge", output="screen",
         arguments=[
@@ -138,9 +145,9 @@ def setup(context):
     adapter = Node(package="nmpc_driving_gazebo", executable="cmd_adapter.py", output="screen")
     scenario_node = Node(
         package="nmpc_driving_gazebo", executable="scenario_node.py", output="screen",
-        parameters=[{"scenario": scenario}],
+        parameters=[{"scenario": scenario, "log_file": log_file, **profile}],
     )
-    actions = [partition, gz, spawn_car, spawn_obstacle, bridge, nmpc, adapter, scenario_node]
+    actions = [partition, gz, spawn_car, *spawn_obstacle, bridge, nmpc, adapter, scenario_node]
     if not gui:
         actions.append(RegisterEventHandler(OnProcessExit(
             target_action=scenario_node, on_exit=[EmitEvent(event=Shutdown(reason="scenario done"))])))
@@ -149,7 +156,9 @@ def setup(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("scenario", default_value="lane", description="lane | crossing"),
+        DeclareLaunchArgument("scenario", default_value="lane", description="lane | crossing | speed"),
+        DeclareLaunchArgument("log_file", default_value="", description="speed: CSV log of v, v_ref, accel_cmd"),
         DeclareLaunchArgument("gui", default_value="true", description="show the Gazebo GUI"),
+        *[DeclareLaunchArgument(k, default_value=v, description="speed profile") for k, v in PROFILE_ARGS.items()],
         OpaqueFunction(function=setup),
     ])

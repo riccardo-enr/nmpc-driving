@@ -1,18 +1,33 @@
 #!/usr/bin/python3
-"""Scenario for the Gazebo closed loop: the gtest's lane and crossing runs.
+"""Scenario for the Gazebo closed loop: the gtest's lane and crossing runs,
+and a speed-profile run (#13).
 
 Waits until the car passes `start_x` at `start_speed` or more (the gtest
-starts at x = 0), then for `duration` s publishes the
-lane reference (y = 0 at 10 m/s) and the obstacle prediction (ground-truth
-position, constant commanded velocity), drives the obstacle (crossing: +1 m/s
-in y), and logs KPIs. Prints one `KPI ...` line at the end and exits.
+starts at x = 0), then publishes the reference and logs KPIs. Prints one
+`KPI ...` line at the end and exits.
+
+lane, crossing: for `duration` s, lane reference (y = 0 at 10 m/s) and the
+obstacle prediction (ground-truth position, constant commanded velocity); drives
+the obstacle (crossing: +1 m/s in y).
+
+speed: straight road, no obstacle. The target speed follows a SpeedProfile
+along the distance s driven since the run start (10 -> 6 -> 10 m/s by default,
+all values are parameters). Ends at s = profile end + `settle` m. Reports the
+mean speed of each hold over HOLD_WINDOW (before the NMPC's 2 s preview starts
+braking or accelerating for the next ramp) and the commanded acceleration
+(`cmd` topic).
+
+`log_file` (optional): CSV of t, s, x, y, v, v_ref, accel_cmd per tick.
 """
+
+import csv
 
 import math
 from pathlib import Path
 
 import rclpy
 import yaml
+from ackermann_msgs.msg import AckermannDriveStamped
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist, Vector3
 from nav_msgs.msg import Odometry
@@ -26,6 +41,46 @@ HALF_WIDTH = 0.9  # m
 OBSTACLE_R = 1.0  # m, model radius
 KEEP_OUT = OBSTACLE_R + HALF_WIDTH + 0.3  # m, solver keep-out radius (0.3 m buffer)
 CROSSING_VY = 1.0  # m/s
+HOLD_WINDOW = (25.0, 10.0)  # m before a hold ends: the hold-speed average window
+
+
+class SpeedProfile:
+    """Target speed over distance s: hold v_high for `hold` m, brake at
+    `brake` m/s^2 to v_low, hold it for `hold` m, accelerate at `accel` m/s^2
+    back to v_high and keep it. Ramps are constant acceleration in time,
+    v(s) = sqrt(v0^2 + 2 a (s - s0))."""
+
+    def __init__(self, v_high=10.0, v_low=6.0, accel=1.5, brake=2.0, hold=40.0):
+        if not (0.0 < v_low < v_high and accel > 0.0 and brake > 0.0 and hold > 0.0):
+            raise ValueError("need 0 < v_low < v_high and positive accel, brake, hold")
+        self.v_high, self.v_low, self.accel, self.brake = v_high, v_low, accel, brake
+        dv2 = v_high**2 - v_low**2
+        self.s_brake = hold  # end of the v_high hold
+        self.s_low = self.s_brake + dv2 / (2.0 * brake)
+        self.s_rise = self.s_low + hold  # end of the v_low hold
+        self.s_high = self.s_rise + dv2 / (2.0 * accel)
+
+    def __call__(self, s: float) -> float:
+        if s < self.s_brake:
+            return self.v_high
+        if s < self.s_low:
+            return math.sqrt(self.v_high**2 - 2.0 * self.brake * (s - self.s_brake))
+        if s < self.s_rise:
+            return self.v_low
+        if s < self.s_high:
+            return math.sqrt(self.v_low**2 + 2.0 * self.accel * (s - self.s_rise))
+        return self.v_high
+
+
+def profile_reference(profile, x_start: float, s0: float, dt: float, n: int) -> list:
+    """n + 1 points along the straight road y = 0 from progress s0:
+    v_k = profile(s_k), s_{k+1} = s_k + v_k dt, so x is the integral of v."""
+    points, s = [], s0
+    for _ in range(n + 1):
+        v = profile(s)
+        points.append(ReferencePoint(x=x_start + s, y=0.0, psi=0.0, v=v))
+        s += v * dt
+    return points
 
 
 def yaw(q) -> float:
@@ -35,7 +90,16 @@ def yaw(q) -> float:
 class Scenario(Node):
     def __init__(self):
         super().__init__("scenario_node")
-        self.crossing = self.declare_parameter("scenario", "lane").value == "crossing"
+        self.scenario = self.declare_parameter("scenario", "lane").value
+        if self.scenario not in ("lane", "crossing", "speed"):
+            raise ValueError(f"unknown scenario {self.scenario}")
+        self.crossing = self.scenario == "crossing"
+        self.speed = self.scenario == "speed"
+        p = lambda name, default: self.declare_parameter(name, default).value  # noqa: E731
+        self.profile = SpeedProfile(p("v_high", 10.0), p("v_low", 6.0), p("accel", 1.5),
+                                    p("brake", 2.0), p("hold", 40.0))
+        self.end_s = self.profile.s_high + p("settle", 25.0)
+        log_file = p("log_file", "")
         self.duration = self.declare_parameter("duration", 8.0).value
         self.start_speed = self.declare_parameter("start_speed", 9.9).value
         self.start_x = self.declare_parameter("start_x", 0.0).value
@@ -46,11 +110,22 @@ class Scenario(Node):
         self.car = self.obs = self.sim_time = None
         self.t0 = None  # (wall, sim) at run start
         self.ox0 = None
-        self.kpi = dict(clearance=math.inf, lat_err=[], lat_acc=[], jerk=[])
+        self.x_start = None
+        self.accel_cmd = math.nan
+        self.kpi = dict(clearance=math.inf, lat_err=[], lat_acc=[], jerk=[],
+                        accel=[], v_err=[], hold_high=[], hold_low=[])
+        self.log = None
+        if log_file:
+            self.log_fh = open(log_file, "w", newline="")
+            self.log = csv.writer(self.log_fh)
+            self.log.writerow(["t", "s", "x", "y", "v", "v_ref", "accel_cmd"])
         self.prev_ay = None
 
         self.create_subscription(Odometry, "odom", lambda m: setattr(self, "car", m), 10)
         self.create_subscription(Odometry, "obstacle/odom", lambda m: setattr(self, "obs", m), 10)
+        self.create_subscription(
+            AckermannDriveStamped, "cmd", lambda m: setattr(self, "accel_cmd", m.drive.acceleration), 10
+        )
         self.create_subscription(
             Clock, "/clock", lambda m: setattr(self, "sim_time", m.clock.sec + 1e-9 * m.clock.nanosec), 10
         )
@@ -61,7 +136,7 @@ class Scenario(Node):
         self.done = False
 
     def tick(self):
-        if self.car is None or self.obs is None or self.sim_time is None:
+        if self.car is None or self.sim_time is None or (self.obs is None and not self.speed):
             return
         p, tw = self.car.pose.pose, self.car.twist.twist
         x, y, vx, r = p.position.x, p.position.y, tw.linear.x, tw.angular.z
@@ -69,15 +144,36 @@ class Scenario(Node):
             if vx < self.start_speed or x < self.start_x:
                 return
             self.t0 = (self.get_clock().now().nanoseconds * 1e-9, self.sim_time)
-            self.ox0 = self.obs.pose.pose.position.x
+            self.x_start = x
+            if not self.speed:
+                self.ox0 = self.obs.pose.pose.position.x
             self.get_logger().info(f"run start at x = {x:.2f} m, y = {y:.2f} m, v = {vx:.2f} m/s")
-
-        vy_obs = CROSSING_VY if self.crossing else 0.0
-        self.obs_vel_pub.publish(Twist(linear=Vector3(y=vy_obs)))
 
         stamp = self.get_clock().now().to_msg()
         ref = Reference()
         ref.header.stamp = stamp
+        k = self.kpi
+        wall = self.get_clock().now().nanoseconds * 1e-9 - self.t0[0]
+        if self.speed:
+            s = x - self.x_start  # straight road along x
+            ref.points = profile_reference(self.profile, self.x_start, s, self.dt, self.horizon)
+            self.ref_pub.publish(ref)
+            v_ref = ref.points[0].v
+            k["v_err"].append(vx - v_ref)
+            if not math.isnan(self.accel_cmd):
+                k["accel"].append(self.accel_cmd)
+            for key, s_end in (("hold_high", self.profile.s_brake), ("hold_low", self.profile.s_rise)):
+                if s_end - HOLD_WINDOW[0] <= s < s_end - HOLD_WINDOW[1]:
+                    k[key].append(vx)
+            if self.log:
+                self.log.writerow([f"{wall:.3f}", f"{s:.3f}", f"{x:.3f}", f"{y:.3f}",
+                                   f"{vx:.3f}", f"{v_ref:.3f}", f"{self.accel_cmd:.3f}"])
+            if s >= self.end_s:
+                self.report(vx, wall)
+            return
+
+        vy_obs = CROSSING_VY if self.crossing else 0.0
+        self.obs_vel_pub.publish(Twist(linear=Vector3(y=vy_obs)))
         ref.points = [
             ReferencePoint(x=x + V_REF * self.dt * k, y=0.0, psi=0.0, v=V_REF)
             for k in range(self.horizon + 1)
@@ -95,7 +191,6 @@ class Scenario(Node):
         obs.header.stamp = stamp
         self.obs_pub.publish(obs)
 
-        k = self.kpi
         k["clearance"] = min(k["clearance"], math.hypot(x - ox, y - oy) - OBSTACLE_R - HALF_WIDTH)
         ay = vx * r  # steady-state lateral acceleration, body frame
         k["lat_acc"].append(abs(ay))
@@ -105,18 +200,33 @@ class Scenario(Node):
         if x > self.ox0 + 25.0:
             k["lat_err"].append(y)
 
-        wall = self.get_clock().now().nanoseconds * 1e-9 - self.t0[0]
         if wall >= self.duration:
             self.report(vx, wall)
 
     def report(self, vx, wall):
         k = self.kpi
+        rtf = (self.sim_time - self.t0[1]) / wall
+        if self.log:
+            self.log_fh.close()
+        if self.speed:
+            err = k["v_err"]
+            mean = lambda xs: sum(xs) / len(xs) if xs else math.nan  # noqa: E731
+            self.get_logger().info(
+                f"KPI scenario=speed hold_high_speed={mean(k['hold_high']):.3f} "
+                f"hold_low_speed={mean(k['hold_low']):.3f} final_speed={vx:.3f} "
+                f"v_high={self.profile.v_high:.3f} v_low={self.profile.v_low:.3f} "
+                f"speed_err_rms={math.sqrt(sum(e * e for e in err) / len(err)):.3f} "
+                f"speed_err_max={max(abs(e) for e in err):.3f} "
+                f"accel_cmd_min={min(k['accel'], default=math.nan):.3f} "
+                f"accel_cmd_max={max(k['accel'], default=math.nan):.3f} rtf={rtf:.3f}"
+            )
+            self.done = True
+            return
         rms = math.sqrt(sum(e * e for e in k["lat_err"]) / len(k["lat_err"])) if k["lat_err"] else math.nan
         jerk = sorted(k["jerk"])
         p95 = jerk[int(0.95 * (len(jerk) - 1))] if jerk else math.nan
-        rtf = (self.sim_time - self.t0[1]) / wall
         self.get_logger().info(
-            f"KPI scenario={'crossing' if self.crossing else 'lane'} "
+            f"KPI scenario={self.scenario} "
             f"min_clearance={k['clearance']:.3f} lateral_rms={rms:.3f} "
             f"max_lat_acc={max(k['lat_acc']):.3f} p95_lat_jerk={p95:.3f} "
             f"final_speed={vx:.3f} rtf={rtf:.3f}"
