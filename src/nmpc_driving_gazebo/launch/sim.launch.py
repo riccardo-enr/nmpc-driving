@@ -1,11 +1,11 @@
 """Closed-loop NMPC in Gazebo Fortress (#10).
 
-ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane|crossing|speed gui:=true|false [log_file:=path.csv]
-  speed profile (#13): [v_high:=10.0 v_low:=6.0 accel:=1.5 brake:=2.0 hold:=40.0]
+ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane|crossing|speed|curve gui:=true|false [log_file:=path.csv]
+  speed profile (#13, also curve #14): [v_high:=10.0 v_low:=6.0 accel:=1.5 brake:=2.0 hold:=40.0]
 
 Renders the car from nmpc_driving/config/vehicle.yaml, spawns it at
 (-17, 0.5) (it reaches 10 m/s near x = 0) and the obstacle at (40, 0) or
-(40, -4) (speed scenario, #13: no obstacle), and starts the bridge, nmpc_node, cmd_adapter and scenario_node.
+(40, -4) (speed #13 and curve #14 scenarios: no obstacle), and starts the bridge, nmpc_node, cmd_adapter and scenario_node.
 Without the GUI the launch shuts down when the scenario ends.
 """
 
@@ -33,7 +33,7 @@ from launch_ros.actions import Node
 CAR_START = (-17.0, 0.5)
 # speed scenario (#13): m/s, m/s, m/s^2, m/s^2 (magnitude), m per hold
 PROFILE_ARGS = {"v_high": "10.0", "v_low": "6.0", "accel": "1.5", "brake": "2.0", "hold": "40.0"}
-OBSTACLE_START = {"lane": (40.0, 0.0), "crossing": (40.0, -4.0), "speed": None}
+OBSTACLE_START = {"lane": (40.0, 0.0), "crossing": (40.0, -4.0), "speed": None, "curve": None}
 WHEEL_RADIUS, WHEEL_WIDTH, WHEEL_MASS = 0.3, 0.2, 20.0
 TRACK = 1.6  # m
 
@@ -156,7 +156,7 @@ def setup(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("scenario", default_value="lane", description="lane | crossing | speed"),
+        DeclareLaunchArgument("scenario", default_value="lane", description="lane | crossing | speed | curve"),
         DeclareLaunchArgument("log_file", default_value="", description="speed: CSV log of v, v_ref, accel_cmd"),
         DeclareLaunchArgument("gui", default_value="true", description="show the Gazebo GUI"),
         *[DeclareLaunchArgument(k, default_value=v, description="speed profile") for k, v in PROFILE_ARGS.items()],
