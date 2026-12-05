@@ -163,3 +163,15 @@ TEST(ShiftReference, InterpolatesAndExtrapolates) {
                              2.0 * M_PI),
               0.0, 1e-12);
 }
+
+// #24: a first solve from 1.465 m/s (unstable ERK nodes) never returned; it
+// must now be refused at once.
+TEST(Nmpc, RefusesUnstableSpeed) {
+  Nmpc mpc;
+  const State slow{-16.90, 0.50, 0.0, 1.465, 0.0, 0.0, 0.0};
+  EXPECT_THROW(mpc.solve(slow, lane_reference(slow), {}), std::invalid_argument);
+  State nan_vx = kStart;
+  nan_vx[kVx] = std::nan("");
+  EXPECT_THROW(mpc.solve(nan_vx, lane_reference(kStart), {}), std::invalid_argument);
+  EXPECT_NO_THROW(mpc.solve(kStart, lane_reference(kStart), {}));
+}

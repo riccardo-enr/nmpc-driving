@@ -111,7 +111,8 @@ def build_ocp(cfg: dict) -> AcadosOcp:
     so.integrator_type = "ERK"
     so.sim_method_num_stages = 4
     # tire time constant m vx / (cf + cr) is ~9 ms at 10 m/s (#19 fit): 5 steps
-    # (h = 10 ms) keep RK4 stable for vx >= ~3.9 m/s, 1 step was unstable
+    # (h = 10 ms) keep RK4 stable for vx >= 5.85 m/s (max|eig| of the node
+    # Jacobian <= 1, #24), 1 step was unstable. Slower: NaN QP data, HPIPM hangs.
     so.sim_method_num_steps = 5
 
     ocp.name = NAME  # else acados names files ocp_<model>_<hash>
