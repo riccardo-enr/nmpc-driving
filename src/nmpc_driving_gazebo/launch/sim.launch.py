@@ -19,6 +19,8 @@ the car and speed scenarios draw the route (green line).
 
 import math
 import os
+import re
+import tempfile
 from pathlib import Path
 from string import Template
 
@@ -49,7 +51,13 @@ PROFILE_ARGS = {
     "hold": "40.0",
     "a_lat": "2.0",
     "speed": "8.0",
+    # curve_camera route (#25): bend radius (m) and signed angle (deg, < 0 right)
+    "radius": str((80.0 - 40.0) / (math.pi / 2)),  # the curve scenario's R
+    "bend_deg": "90.0",
 }
+# curve_camera paint and road (#25): lines solid | dashed | worn, road colour "r g b"
+# collection: lateral perturbation amplitude (m) and its seed, dataset dir ("" = off)
+CAMERA_ARGS = {"lines": "solid", "road_rgb": "0.3 0.3 0.3", "perturb": "0.0", "seed": "0", "record_dir": ""}
 OBSTACLE_START = {
     "lane": (40.0, 0.0),
     "crossing": (40.0, -4.0),
@@ -74,8 +82,8 @@ CAMERA = {
 CHASSIS = (-1.368, 0.36)  # chassis link x, z in the car model (models/audibot)
 
 
-def camera_sensors(c: dict) -> str:
-    """RGB and ground-truth segmentation cameras, co-located, same intrinsics."""
+def camera_sensors(c: dict, seg: bool = True) -> str:
+    """RGB and (seg) ground-truth segmentation cameras, co-located, same intrinsics."""
     pose = f"{c['cam_x'] - CHASSIS[0]} 0 {c['cam_h'] - SPAWN_Z - CHASSIS[1]} 0 {c['cam_pitch']} 0"
     cam = (
         f"<horizontal_fov>{c['hfov']}</horizontal_fov><image><width>{c['width']}</width>"
@@ -85,12 +93,16 @@ def camera_sensors(c: dict) -> str:
     return (
         f'<sensor name="front_camera" type="camera"><pose>{pose}</pose><topic>front_camera</topic>'
         f"<camera>{cam}</camera>{tail}"
-        f'<sensor name="lane_seg" type="segmentation"><pose>{pose}</pose><topic>lane_seg</topic>'
-        f"<camera><segmentation_type>semantic</segmentation_type>{cam}</camera>{tail}"
+        + (
+            f'<sensor name="lane_seg" type="segmentation"><pose>{pose}</pose><topic>lane_seg</topic>'
+            f"<camera><segmentation_type>semantic</segmentation_type>{cam}</camera>{tail}"
+            if seg
+            else ""
+        )
     )
 
 
-def render_car(cfg: dict, camera: bool = False) -> str:
+def render_car(cfg: dict, camera: bool = False, seg: bool = True) -> str:
     steer = cfg["limits"]["steer"]
     model = Path(
         get_package_share_directory("nmpc_driving_gazebo"), "models", "audibot"
@@ -99,7 +111,7 @@ def render_car(cfg: dict, camera: bool = False) -> str:
         meshes=model / "meshes",
         steer=steer,
         plugin_steering_limit=math.asin(math.tan(steer)),
-        camera_sensors=camera_sensors(CAMERA) if camera else "",
+        camera_sensors=camera_sensors(CAMERA, seg) if camera else "",
         camera_system='<plugin filename="ignition-gazebo-sensors-system" name="gz::sim::systems::Sensors">'
         "<render_engine>ogre2</render_engine></plugin>"
         if camera
@@ -119,9 +131,25 @@ def setup(context):
         ).read_text()
     )
     world = share / "worlds" / "road.sdf"
+    looks = {k: LaunchConfiguration(k).perform(context) for k in CAMERA_ARGS}
     log_file = LaunchConfiguration("log_file").perform(context)
     profile = {k: float(LaunchConfiguration(k).perform(context)) for k in PROFILE_ARGS}
     camera = scenario == "curve_camera"
+    # mask:=learned (#25): no segmentation sensor at all, an external model
+    # publishes lane_mask from front_camera; ground truth only scores the run
+    mask = LaunchConfiguration("mask").perform(context)
+    if mask not in ("gt", "learned"):
+        raise ValueError("mask must be gt or learned")
+    seg = mask == "gt"
+    if camera:  # no unlabelled centre line under the camera; road colour (#25)
+        text = re.sub(r'\s*<visual name="centre_line">.*?</visual>', "", world.read_text(), flags=re.DOTALL)
+        rgb = looks["road_rgb"]
+        text = text.replace(
+            "<ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material><!-- road -->",
+            f"<ambient>{rgb} 1</ambient><diffuse>{rgb} 1</diffuse></material>",
+        )
+        world = Path(tempfile.mkdtemp(prefix="nmpc_world_")) / "road.sdf"
+        world.write_text(text)
 
     # Own gz-transport partition per launch: a leftover server from another run
     # cannot publish into this one. ign is started without a shell (unlike
@@ -154,7 +182,7 @@ def setup(context):
             "-name",
             "car",
             "-string",
-            render_car(cfg, camera),
+            render_car(cfg, camera, seg),
             "-x",
             str(CAR_START[0]),
             "-y",
@@ -198,9 +226,10 @@ def setup(context):
             "/model/obstacle/odometry@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
             "/model/obstacle/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
             "/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock",
+            *(["/front_camera@sensor_msgs/msg/Image[ignition.msgs.Image"] if camera else []),
             *(
                 ["/lane_seg/labels_map@sensor_msgs/msg/Image[ignition.msgs.Image"]
-                if camera
+                if camera and seg
                 else []
             ),
         ],
@@ -235,7 +264,7 @@ def setup(context):
                 "log_file": log_file,
                 "draw_route": gui,
                 **profile,
-                **({"start_speed": 0.0} if camera else {}),
+                **({"start_speed": 0.0, "lines": looks["lines"]} if camera else {}),
             }
         ],  # camera: any speed
     )
@@ -260,10 +289,16 @@ def setup(context):
                         **{k: v for k, v in CAMERA.items() if k != "rate"},
                         "speed": profile["speed"],
                         "draw": gui,
+                        "perturb": float(looks["perturb"]),
+                        "seed": int(looks["seed"]),
+                        "use_sim_time": True,  # latency vs the sim-time image stamp (#25)
                     }
                 ],
             )
         )
+        if looks["record_dir"]:  # dataset collection (#25)
+            actions.append(Node(package="nmpc_driving_gazebo", executable="record_node.py", output="screen",
+                                parameters=[{"out_dir": looks["record_dir"]}]))
     if scenario == "step_steer":  # step_steer.py is the only cmd_vel publisher
         scenario_node = Node(
             package="nmpc_driving_gazebo",
@@ -347,6 +382,15 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "log_ticks", default_value="false", description="nmpc_node: one TICK line per solve (#23)"
+            ),
+            *[
+                DeclareLaunchArgument(k, default_value=v, description="curve_camera look")
+                for k, v in CAMERA_ARGS.items()
+            ],
+            DeclareLaunchArgument(
+                "mask",
+                default_value="gt",
+                description="curve_camera lane_mask source: gt (segmentation camera) | learned (external node, #25)",
             ),
             *[
                 DeclareLaunchArgument(k, default_value=v, description="speed profile")

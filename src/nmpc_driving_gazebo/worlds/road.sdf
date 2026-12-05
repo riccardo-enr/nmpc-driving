@@ -1,7 +1,8 @@
 <?xml version="1.0" ?>
 <!-- Flat road for the NMPC closed-loop sim; car and obstacle are spawned by
-     launch/sim.launch.py. Lane centre line on y = 0. The plane reaches y = 160
-     for the curve scenario's exit straight (#14). -->
+     launch/sim.launch.py. Lane centre line on y = 0. The plane reaches y = +/-160
+     for the curve exit straights (#14, right bends #25). curve_camera drops the
+     centre line and recolours the road (launch/sim.launch.py). -->
 <sdf version="1.8">
   <world name="road">
     <physics name="1ms" type="ignored">
@@ -21,18 +22,18 @@
 
     <model name="ground">
       <static>true</static>
-      <pose>40 60 0 0 0 0</pose>
+      <pose>40 0 0 0 0 0</pose>
       <link name="link">
         <collision name="collision">
-          <geometry><plane><normal>0 0 1</normal><size>300 200</size></plane></geometry>
+          <geometry><plane><normal>0 0 1</normal><size>300 320</size></plane></geometry>
           <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
         </collision>
         <visual name="visual">
-          <geometry><plane><normal>0 0 1</normal><size>300 200</size></plane></geometry>
-          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material>
+          <geometry><plane><normal>0 0 1</normal><size>300 320</size></plane></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material><!-- road -->
         </visual>
         <visual name="centre_line">
-          <pose>0 -60 0.005 0 0 0</pose>
+          <pose>0 0 0.005 0 0 0</pose>
           <geometry><box><size>300 0.15 0.01</size></box></geometry>
           <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse></material>
         </visual>

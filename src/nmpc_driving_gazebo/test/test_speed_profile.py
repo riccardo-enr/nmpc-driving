@@ -88,3 +88,14 @@ def test_curve_aware_profile():
         assert c(s) * (c(s + ds) - c(s - ds)) / (2 * ds) == pytest.approx(a, rel=1e-3)
     with pytest.raises(ValueError):
         CurveAwareProfile(r, a_lat=5.0)  # sqrt(5 R) > 10 m/s: nothing to brake for
+
+
+def test_right_bend_mirrors_left():
+    left, right = Route(1.0, 10.0, 20.0, math.pi / 2), Route(1.0, 10.0, 20.0, -math.pi / 2)
+    assert right.s_exit == left.s_exit
+    for s in [-5.0, 0.0, 12.0, 25.0, 10.0 + 10.0 * math.pi, 60.0]:
+        (lx, ly, lp), (rx, ry, rp) = left.pose(s), right.pose(s)
+        assert (rx, ry, rp) == pytest.approx((lx, -ly, -lp))
+    for x, y in [(5.0, 0.3), (25.0, 8.0), (30.0, 15.0), (32.0, 40.0)]:
+        (ls, ll), (rs, rl) = left.project(x, y), right.project(x, -y)
+        assert rs == pytest.approx(ls) and rl == pytest.approx(-ll)

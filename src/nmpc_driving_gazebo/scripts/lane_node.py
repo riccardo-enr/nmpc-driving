@@ -28,6 +28,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from rclpy.time import Time
 from scenario_node import ConstantProfile, profile_reference, yaw
 from sensor_msgs.msg import Image
 
@@ -159,12 +160,19 @@ class LaneNode(Node):
         self.label, self.lane_width = p("label", 1), p("lane_width", 3.5)
         self.profile = ConstantProfile(p("speed", 8.0))
         self.draw = p("draw", False)
+        # dataset collection (#25): shift the path left by a smooth random offset
+        # of up to `perturb` m (two sines, phases from `seed`), so the camera also
+        # sees the lane from off-centre and at an angle
+        self.perturb = p("perturb", 0.0)
+        rng = np.random.default_rng(p("seed", 0))
+        self.phase = rng.uniform(0.0, 2.0 * math.pi, 2)
         share = Path(get_package_share_directory("nmpc_driving"))
         mpc = yaml.safe_load((share / "config" / "vehicle.yaml").read_text())["mpc"]
         self.dt, self.horizon = mpc["dt"], mpc["horizon"]
         self.length = self.profile.v_high * self.dt * self.horizon + 10.0
         self.odom = deque(maxlen=50)  # ~1 s at 50 Hz
         self.images, self.marker = 0, None
+        self.latency = []  # ms, reference publish - image stamp (sim time, #25)
         self.create_subscription(Odometry, "odom", self.odom.append, 10)
         self.create_subscription(Image, "lane_mask", self.on_mask, 1)
         self.pub = self.create_publisher(Reference, "reference", 1)
@@ -185,6 +193,10 @@ class LaneNode(Node):
         if path is None:
             self.get_logger().warn("no lane fit", throttle_duration_sec=1.0)
             return
+        if self.perturb:
+            path[:, 1] += self.perturb * (
+                0.6 * math.sin(0.5 * t + self.phase[0]) + 0.4 * math.sin(1.3 * t + self.phase[1])
+            )
         pose = od.pose.pose
         X, Y, psi = pose.position.x, pose.position.y, yaw(pose.orientation)
         c, s = math.cos(psi), math.sin(psi)
@@ -204,6 +216,14 @@ class LaneNode(Node):
         )
         self.pub.publish(ref)
         self.images += 1
+        self.latency.append(
+            (self.get_clock().now() - Time.from_msg(msg.header.stamp)).nanoseconds * 1e-6
+        )
+        if len(self.latency) % 20 == 0:
+            self.get_logger().info(
+                f"LATENCY mean_ms={np.mean(self.latency):.1f} "
+                f"p95_ms={np.percentile(self.latency, 95):.1f} n={len(self.latency)}"
+            )
         if self.draw and self.images % MARKER_PERIOD == 0:
             self.draw_path(world.pts)
 

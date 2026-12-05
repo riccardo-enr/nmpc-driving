@@ -44,6 +44,7 @@ and v_cmd (cmd_adapter speed command, #21) per tick.
 
 import csv
 import math
+import random
 import subprocess
 from pathlib import Path
 
@@ -124,17 +125,18 @@ class SpeedProfile:
 
 class Route:
     """Straight-bend-straight route on arc length s from (x0, 0) heading +x:
-    straight for l1 m, left arc of `radius` through `angle` rad, then straight
-    on. l1 = inf is the straight road."""
+    straight for l1 m, an arc of `radius` through `angle` rad (> 0 left,
+    < 0 right), then straight on. l1 = inf is the straight road."""
 
     def __init__(
         self, x0: float, l1: float = math.inf, radius: float = 1.0, angle: float = 0.0
     ):
         self.x0, self.l1, self.radius, self.angle = x0, l1, radius, angle
-        self.s_exit = l1 + radius * angle
+        self.sign = 1.0 if angle >= 0.0 else -1.0
+        self.s_exit = l1 + radius * abs(angle)
         self.exit = (
-            x0 + l1 + radius * math.sin(angle),
-            radius * (1.0 - math.cos(angle)),
+            x0 + l1 + radius * math.sin(abs(angle)),
+            self.sign * radius * (1.0 - math.cos(angle)),
         )
 
     def pose(self, s: float) -> tuple:
@@ -145,8 +147,8 @@ class Route:
             phi = (s - self.l1) / self.radius
             return (
                 self.x0 + self.l1 + self.radius * math.sin(phi),
-                self.radius * (1.0 - math.cos(phi)),
-                phi,
+                self.sign * self.radius * (1.0 - math.cos(phi)),
+                self.sign * phi,
             )
         d = s - self.s_exit
         return (
@@ -158,9 +160,9 @@ class Route:
     def project(self, x: float, y: float) -> tuple:
         """(s, lateral) of the nearest route point; lateral > 0 left of the route."""
         cands = [min(x - self.x0, self.l1)]
-        if self.angle > 0.0 and math.isfinite(self.l1):
-            dx, dy = x - self.x0 - self.l1, y - self.radius  # from the arc centre
-            phi = min(max(math.atan2(dx, -dy), 0.0), self.angle)
+        if self.angle != 0.0 and math.isfinite(self.l1):
+            dx, dy = x - self.x0 - self.l1, y - self.sign * self.radius  # from the arc centre
+            phi = min(max(math.atan2(dx, -self.sign * dy), 0.0), abs(self.angle))
             cands.append(self.l1 + self.radius * phi)
             ex, ey = x - self.exit[0], y - self.exit[1]
             cands.append(
@@ -228,15 +230,18 @@ def route_sdf(
     width: float = 0.12,
     rgb: str = "0 0.8 0",
     label=None,
+    keep=lambda i, j: True,
 ) -> str:
     """Static, visual-only model: a thin strip every ds m along the route from
     arc length `start`, one per lateral offset (m, > 0 left), in the route's frame
     shifted to x0 = 0 (spawn the model at x0). `label`: segmentation label of
-    every strip (Label system on the model)."""
+    every strip (Label system on the model). keep(i, j): draw strip i of offset j."""
     visuals = []
     for i in range(int(start / ds), int(length / ds)):
         x, y, psi = route.pose((i + 0.5) * ds)
         for j, o in enumerate(offsets):
+            if not keep(i, j):
+                continue
             visuals.append(
                 f'<visual name="v{i}_{j}"><pose>{x - route.x0 - o * math.sin(psi)} '
                 f"{y + o * math.cos(psi)} 0.01 0 0 {psi}</pose>"
@@ -334,8 +339,16 @@ class Scenario(Node):
         if self.camera:  # fixed route, lane lines up before the car gets there
             pr = self.profile
             self.target = ConstantProfile(p("speed", 8.0))
-            self.route = Route(0.0, pr.s_low, (pr.s_rise - pr.s_low) / BEND, BEND)
+            radius = p("radius", (pr.s_rise - pr.s_low) / BEND)
+            self.route = Route(0.0, pr.s_low, radius, math.radians(p("bend_deg", 90.0)))
             half = LANE_WIDTH / 2.0
+            lines = p("lines", "solid")
+            worn = random.Random(LANE_LABEL).random  # same wear every run
+            keep, rgb = {
+                "solid": (lambda i, j: True, "1 1 1"),
+                "dashed": (lambda i, j: i % 6 < 3, "1 1 1"),  # 3 m on, 3 m off
+                "worn": (lambda i, j: worn() > 0.25, "0.65 0.65 0.65"),
+            }[lines]
             spawn(
                 route_sdf(
                     self.route,
@@ -343,8 +356,9 @@ class Scenario(Node):
                     offsets=(half, -half),
                     start=-30.0,
                     width=LANE_LINE,
-                    rgb="1 1 1",
+                    rgb=rgb,
                     label=LANE_LABEL,
+                    keep=keep,
                 ),
                 0.0,
             )
@@ -360,7 +374,10 @@ class Scenario(Node):
             hold_low=[],
             heading_err=[],
             psi_excess=[],
+            departures=0,  # wheel over a lane line (#25)
+            time_out=0.0,
         )
+        self.outside = (False, None)  # (last sample outside, its sim time)
         self.log = None
         if log_file:
             self.log_fh = open(log_file, "w", newline="")
@@ -464,6 +481,13 @@ class Scenario(Node):
                     )
                 if s >= TRACK_FROM:
                     k["lat_err"].append(lat)
+                    # departure (#25): a wheel past a line centre, |lat| > 3.5/2 - 0.98 m
+                    out = abs(lat) > LANE_WIDTH / 2 - HALF_WIDTH
+                    was, t_prev = self.outside
+                    k["departures"] += out and not was
+                    if out and t_prev is not None:
+                        k["time_out"] += self.sim_time - t_prev
+                    self.outside = (out, self.sim_time)
                     err = yaw(p.orientation) - self.route.pose(s)[2]
                     k["heading_err"].append(
                         abs(math.atan2(math.sin(err), math.cos(err)))
@@ -588,6 +612,7 @@ class Scenario(Node):
                     f"lateral_rms={math.sqrt(mean([e * e for e in lat])):.3f} "
                     f"lateral_max={max(map(abs, lat), default=math.nan):.3f} "
                     f"heading_err_max={max(k['heading_err'], default=math.nan):.4f} "
+                    f"departures={k['departures']} time_out={k['time_out']:.2f} "
                     f"ref_psi_excess={max(k['psi_excess'], default=math.nan):.2e} "
                     f"max_lat_acc={max(k['lat_acc']):.3f} "
                     f"run_time={self.sim_time - self.t0[1]:.2f} "
