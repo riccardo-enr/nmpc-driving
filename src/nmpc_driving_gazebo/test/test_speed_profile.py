@@ -1,4 +1,4 @@
-"""SpeedProfile, Route and profile_reference (#13, #14): holds, ramp
+"""SpeedProfile, Route, CurveAwareProfile and profile_reference (#13, #14, #15): holds, ramp
 accelerations, route geometry, and a horizon whose arc length is the integral of v."""
 
 import math
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from scenario_node import Route, SpeedProfile, profile_reference  # noqa: E402
+from scenario_node import CurveAwareProfile, Route, SpeedProfile, profile_reference  # noqa: E402
 
 DT, N = 0.05, 40
 
@@ -71,3 +71,20 @@ def test_curve_reference():
             # chord <= arc = v dt, and yaw turns at most v dt / R per sample
             assert math.hypot(b.x - a.x, b.y - a.y) == pytest.approx(a.v * DT, rel=1e-3)
             assert abs(b.psi - a.psi) <= a.v * DT / r.radius + 1e-12
+
+
+def test_curve_aware_profile():
+    """CurveAwareProfile (#15): cap sqrt(a_lat R) on the arc, brake/accel ramps
+    at the set limits ending at the arc joints, v_high far from the bend."""
+    p = SpeedProfile()
+    r = Route(0.0, p.s_low, (p.s_rise - p.s_low) / (math.pi / 2), math.pi / 2)
+    c = CurveAwareProfile(r, v_high=10.0, a_lat=2.0, accel=1.5, brake=2.0)
+    assert c.v_low == pytest.approx(math.sqrt(2.0 * 80.0 / math.pi))
+    for s in [r.l1, 70.0, r.s_exit]:
+        assert c(s) == pytest.approx(c.v_low) and c(s) ** 2 / r.radius <= 2.0 + 1e-9
+    assert c(0.0) == c(c.s_brake - 1e-6) == c(500.0) == 10.0
+    ds = 1e-4
+    for s, a in [((c.s_brake + r.l1) / 2, -2.0), (r.s_exit + 5.0, 1.5)]:
+        assert c(s) * (c(s + ds) - c(s - ds)) / (2 * ds) == pytest.approx(a, rel=1e-3)
+    with pytest.raises(ValueError):
+        CurveAwareProfile(r, a_lat=5.0)  # sqrt(5 R) > 10 m/s: nothing to brake for

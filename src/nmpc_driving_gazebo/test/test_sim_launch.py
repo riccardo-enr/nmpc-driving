@@ -7,7 +7,8 @@ of the 10 m/s hold and of the 6 m/s hold (25 m to 10 m before each hold ends,
 outside the NMPC preview) within 0.5 m/s. Curve scenario (90 deg left bend
 driven in the 6 m/s hold): the same hold speeds, lateral error RMS <= 0.3 m
 and max <= 0.6 m, heading error <= 0.15 rad (both from 20 m into the run), and
-no reference-yaw jump. Lateral RMS,
+no reference-yaw jump. curve_aware (#15): the same checks, low hold = the
+curve speed sqrt(a_lat R). Lateral RMS,
 peak lateral acceleration, jerk, speed error and commanded acceleration are
 printed by scenario_node, not checked.
 """
@@ -35,7 +36,7 @@ TIMEOUT = 90.0  # s, startup + launch ramp + run (8 s, speed and curve: about 18
 
 
 @pytest.mark.launch_test
-@launch_testing.parametrize("scenario", ["lane", "crossing", "speed", "curve"])
+@launch_testing.parametrize("scenario", ["lane", "crossing", "speed", "curve", "curve_aware"])
 def generate_test_description(scenario):
     sim = Path(get_package_share_directory("nmpc_driving_gazebo"), "launch", "sim.launch.py")
     return launch.LaunchDescription([
@@ -75,12 +76,12 @@ class TestSim(unittest.TestCase):
         print(f"{scenario}: {values}")
 
         self.assertGreaterEqual(values["rtf"], MIN_RTF, "sim slower than real time: wall-timer node invalid")
-        if scenario == "curve":
+        if scenario in ("curve", "curve_aware"):
             self.assertLessEqual(values["lateral_rms"], LAT_RMS)
             self.assertLessEqual(values["lateral_max"], LAT_MAX)
             self.assertLessEqual(values["heading_err_max"], HEADING_MAX)
             self.assertLessEqual(values["ref_psi_excess"], 1e-6, "reference yaw jumps")
-        if scenario in ("speed", "curve"):
+        if scenario in ("speed", "curve", "curve_aware"):
             self.assertAlmostEqual(values["hold_high_speed"], values["v_high"], delta=V_TOL)
             self.assertAlmostEqual(values["hold_low_speed"], values["v_low"], delta=V_TOL)
         else:
