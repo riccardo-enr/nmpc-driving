@@ -77,7 +77,7 @@ the same lane and crossing scenarios as the gtest, plus speed, curve and
 curve_aware, with Gazebo's contact physics instead of the solver's linear tires.
 
 ```sh
-ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane      # or crossing | speed | curve | curve_aware; gui:=false for headless
+ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane      # or crossing | speed | curve | curve_aware | curve_camera; gui:=false for headless
 ```
 
 The car is driven by the built-in `AckermannSteering` system (Audibot's own
@@ -150,6 +150,23 @@ the bend entry and accelerates at 1.5 m/s^2 from the exit
 Curve-aware drives the bend 1.2 m/s faster and finishes the same 142 m 1.8 s (10
 %) sooner, at the cost of the full lateral budget (2.08 vs 2.0 m/s^2) and
 slightly larger tracking error, still inside the curve test limits.
+
+Camera lane reference (#12, ground-truth stage): `scenario:=curve_camera
+[speed:=8.0]` paints the curve route as two lane lines 3.5 m apart (segmentation
+label 1) and puts a front camera on the car (1.3 m high, 10 deg down, 90 deg
+FOV, 640x360 at 20 Hz; RGB and ground-truth segmentation). `lane_node.py`
+projects the lane mask (`lane_mask` topic) onto the ground, fits a cubic to the
+midpoints of the two lines, continues it at the end curvature and publishes the
+reference at the constant `speed`, stamped with the image time. Odometry places
+the path in the world frame. The GUI shows both camera images and the fitted
+path (yellow). Keep `speed` >= ~4 m/s (the RK4 stability floor in
+`generate_solver.py`). Headless runs, lateral error against the true route:
+
+| speed [m/s] | lateral RMS / max [m] | heading err max [rad] | peak lat. accel [m/s^2] |
+| ----------- | --------------------- | --------------------- | ----------------------- |
+| 6           | 0.052 / 0.152         | 0.081                 | 1.53                    |
+| 8           | 0.056 / 0.152         | 0.084                 | 2.80                    |
+| 10          | 0.059 / 0.155         | 0.085                 | 4.58                    |
 
 Box-car Gazebo ranges are over two headless runs. Fortress quirks the setup works
 around: the plugin's velocity and acceleration limits also clamp the yaw-rate

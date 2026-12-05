@@ -28,6 +28,12 @@ arc entry and accelerating back from the exit. The #14 curve run is the
 fixed-target baseline. Both curve runs report max_lat_acc (|vx r|) and run_time
 (sim time to the end distance, the same for both).
 
+curve_camera (#12): the curve route fixed at x0 = 0, painted as two labelled
+lane lines LANE_WIDTH apart (spawned at node start, so the camera sees them
+before the run). lane_node.py publishes the reference from the camera at the
+constant `speed`; this node only scores it against the true route (no
+reference, no green route line, which the camera would see).
+
 `draw_route` (speed scenarios, GUI): at run start, spawn the route as a
 visual-only green line on the road, and draw the driven path as a red line
 (gz marker, updated every TRAIL_PERIOD ticks).
@@ -70,6 +76,22 @@ TRAIL_PERIOD, TRAIL_DS = (
     0.5,
 )  # ticks between path-marker updates, m between path points
 TRACK_FROM = 20.0  # m, curve: lateral/heading KPIs after the 0.5 m spawn offset settles
+LANE_WIDTH, LANE_LINE = (
+    3.5,
+    0.15,
+)  # m, curve_camera: lane width (line centres), line width
+LANE_LABEL = 1  # segmentation label of the lane lines (lane_node `label`)
+
+
+class ConstantProfile:
+    """v everywhere, with the SpeedProfile attributes the KPIs read (no holds)."""
+
+    def __init__(self, v: float):
+        self.v_high = self.v_low = v
+        self.s_brake = self.s_rise = math.inf
+
+    def __call__(self, s: float) -> float:
+        return self.v_high
 
 
 class SpeedProfile:
@@ -197,21 +219,63 @@ def profile_reference(profile, route: Route, s0: float, dt: float, n: int) -> li
     return points
 
 
-def route_sdf(route: Route, length: float, ds: float = 1.0) -> str:
-    """Static, visual-only model: a thin green strip every ds m along the route,
-    in the route's frame shifted to x0 = 0 (spawn the model at x0)."""
+def route_sdf(
+    route: Route,
+    length: float,
+    ds: float = 1.0,
+    offsets=(0.0,),
+    start: float = 0.0,
+    width: float = 0.12,
+    rgb: str = "0 0.8 0",
+    label=None,
+) -> str:
+    """Static, visual-only model: a thin strip every ds m along the route from
+    arc length `start`, one per lateral offset (m, > 0 left), in the route's frame
+    shifted to x0 = 0 (spawn the model at x0). `label`: segmentation label of
+    every strip (Label system on the model)."""
     visuals = []
-    for i in range(int(length / ds)):
+    for i in range(int(start / ds), int(length / ds)):
         x, y, psi = route.pose((i + 0.5) * ds)
-        visuals.append(
-            f'<visual name="v{i}"><pose>{x - route.x0} {y} 0.01 0 0 {psi}</pose>'
-            f"<geometry><box><size>{ds} 0.12 0.01</size></box></geometry>"
-            "<material><ambient>0 0.8 0 1</ambient><diffuse>0 0.8 0 1</diffuse></material></visual>"
-        )
+        for j, o in enumerate(offsets):
+            visuals.append(
+                f'<visual name="v{i}_{j}"><pose>{x - route.x0 - o * math.sin(psi)} '
+                f"{y + o * math.cos(psi)} 0.01 0 0 {psi}</pose>"
+                f"<geometry><box><size>{ds} {width} 0.01</size></box></geometry>"
+                f"<material><ambient>{rgb} 1</ambient><diffuse>{rgb} 1</diffuse></material></visual>"
+            )
+    plugin = (
+        '<plugin filename="ignition-gazebo-label-system" name="ignition::gazebo::systems::Label">'
+        f"<label>{label}</label></plugin>"
+        if label is not None
+        else ""
+    )
     return (
         '<sdf version="1.8"><model name="route"><static>true</static><link name="link">'
         + "".join(visuals)
-        + "</link></model></sdf>"
+        + "</link>"
+        + plugin
+        + "</model></sdf>"
+    )
+
+
+def spawn(sdf: str, x: float) -> None:
+    """Fire and forget: a failed spawn only loses the drawing."""
+    subprocess.Popen(
+        [
+            "ros2",
+            "run",
+            "ros_gz_sim",
+            "create",
+            "-world",
+            "road",
+            "-name",
+            "route",
+            "-string",
+            sdf,
+            "-x",
+            str(x),
+        ],
+        stdout=subprocess.DEVNULL,
     )
 
 
@@ -225,11 +289,19 @@ class Scenario(Node):
     def __init__(self):
         super().__init__("scenario_node")
         self.scenario = self.declare_parameter("scenario", "lane").value
-        if self.scenario not in ("lane", "crossing", "speed", "curve", "curve_aware"):
+        if self.scenario not in (
+            "lane",
+            "crossing",
+            "speed",
+            "curve",
+            "curve_aware",
+            "curve_camera",
+        ):
             raise ValueError(f"unknown scenario {self.scenario}")
         self.crossing = self.scenario == "crossing"
-        self.curve = self.scenario in ("curve", "curve_aware")
-        self.speed = self.scenario in ("speed", "curve", "curve_aware")
+        self.camera = self.scenario == "curve_camera"
+        self.curve = self.scenario in ("curve", "curve_aware", "curve_camera")
+        self.speed = self.scenario in ("speed", "curve", "curve_aware", "curve_camera")
         p = lambda name, default: self.declare_parameter(name, default).value
         self.profile = SpeedProfile(
             p("v_high", 10.0),
@@ -259,6 +331,23 @@ class Scenario(Node):
         self.t0 = None  # (wall, sim) at run start
         self.ox0 = None
         self.route = None
+        if self.camera:  # fixed route, lane lines up before the car gets there
+            pr = self.profile
+            self.target = ConstantProfile(p("speed", 8.0))
+            self.route = Route(0.0, pr.s_low, (pr.s_rise - pr.s_low) / BEND, BEND)
+            half = LANE_WIDTH / 2.0
+            spawn(
+                route_sdf(
+                    self.route,
+                    self.end_s + 30.0,
+                    offsets=(half, -half),
+                    start=-30.0,
+                    width=LANE_LINE,
+                    rgb="1 1 1",
+                    label=LANE_LABEL,
+                ),
+                0.0,
+            )
         self.accel_cmd = self.v_cmd = math.nan
         self.kpi = dict(
             clearance=math.inf,
@@ -333,31 +422,14 @@ class Scenario(Node):
                 return
             self.t0 = (self.get_clock().now().nanoseconds * 1e-9, self.sim_time)
             pr = self.profile
-            self.route = (
-                Route(x, pr.s_low, (pr.s_rise - pr.s_low) / BEND, BEND)
-                if self.curve
-                else Route(x)
-            )
-            if (
-                self.draw_route
-            ):  # fire and forget: a failed spawn only loses the drawing
-                subprocess.Popen(
-                    [
-                        "ros2",
-                        "run",
-                        "ros_gz_sim",
-                        "create",
-                        "-world",
-                        "road",
-                        "-name",
-                        "route",
-                        "-string",
-                        route_sdf(self.route, self.end_s + 10.0),
-                        "-x",
-                        str(self.route.x0),
-                    ],
-                    stdout=subprocess.DEVNULL,
+            if not self.camera:
+                self.route = (
+                    Route(x, pr.s_low, (pr.s_rise - pr.s_low) / BEND, BEND)
+                    if self.curve
+                    else Route(x)
                 )
+                if self.draw_route:
+                    spawn(route_sdf(self.route, self.end_s + 10.0), self.route.x0)
             if self.scenario == "curve_aware":
                 self.target = CurveAwareProfile(
                     self.route, pr.v_high, self.a_lat, pr.accel, pr.brake
@@ -375,30 +447,33 @@ class Scenario(Node):
         wall = self.get_clock().now().nanoseconds * 1e-9 - self.t0[0]
         if self.speed:
             s, lat = self.route.project(x, y)
-            ref.points = profile_reference(
-                self.target, self.route, s, self.dt, self.horizon
-            )
+            if not self.camera:  # curve_camera: lane_node.py publishes it
+                ref.points = profile_reference(
+                    self.target, self.route, s, self.dt, self.horizon
+                )
             ay = vx * r  # steady-state lateral acceleration, body frame
             k["lat_acc"].append(abs(ay))
             if self.curve:
                 pts = ref.points
                 # reference yaw must not jump: per-sample change <= arc turn v dt / R
-                k["psi_excess"].append(
-                    max(
-                        abs(b.psi - a.psi) - a.v * self.dt / self.route.radius
-                        for a, b in zip(pts, pts[1:])
+                if pts:
+                    k["psi_excess"].append(
+                        max(
+                            abs(b.psi - a.psi) - a.v * self.dt / self.route.radius
+                            for a, b in zip(pts, pts[1:])
+                        )
                     )
-                )
                 if s >= TRACK_FROM:
                     k["lat_err"].append(lat)
                     err = yaw(p.orientation) - self.route.pose(s)[2]
                     k["heading_err"].append(
                         abs(math.atan2(math.sin(err), math.cos(err)))
                     )
-            self.ref_pub.publish(ref)
+            if not self.camera:
+                self.ref_pub.publish(ref)
             if self.draw_route:
                 self.draw_trail(x, y)
-            v_ref = ref.points[0].v
+            v_ref = self.target(s)
             k["v_err"].append(vx - v_ref)
             if not math.isnan(self.accel_cmd):
                 k["accel"].append(self.accel_cmd)
@@ -514,7 +589,7 @@ class Scenario(Node):
                     f"lateral_rms={math.sqrt(mean([e * e for e in lat])):.3f} "
                     f"lateral_max={max(map(abs, lat), default=math.nan):.3f} "
                     f"heading_err_max={max(k['heading_err'], default=math.nan):.4f} "
-                    f"ref_psi_excess={max(k['psi_excess']):.2e} "
+                    f"ref_psi_excess={max(k['psi_excess'], default=math.nan):.2e} "
                     f"max_lat_acc={max(k['lat_acc']):.3f} "
                     f"run_time={self.sim_time - self.t0[1]:.2f} "
                 )
