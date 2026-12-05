@@ -6,7 +6,8 @@
        solver's (X, Y); rear axle at x = -1.368, front axle at x = 1.302
      - Audibot's plugin, sensors, camera and base_footprint links dropped;
        driven by the Fortress AckermannSteering system instead
-     - mesh paths and steering limit filled in by launch/sim.launch.py ($$ fields)
+     - mesh paths, steering limit and the optional front camera (#12) filled in
+       by launch/sim.launch.py ($$ fields)
      - wheel friction mu = 1 as the old box car and the ground -->
 <sdf version="1.8">
   <model name="car">
@@ -28,6 +29,7 @@
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
         </inertia>
       </inertial>
+$camera_sensors
     </link>
 
     <link name="wheel_rl">
@@ -155,6 +157,7 @@
       <dimensions>3</dimensions>
       <odom_publish_frequency>50</odom_publish_frequency>
     </plugin>
+$camera_system
     <plugin filename="ignition-gazebo-joint-state-publisher-system"
             name="gz::sim::systems::JointStatePublisher">
       <joint_name>steer_fl_joint</joint_name>
