@@ -65,7 +65,7 @@ published.
 | --------- | ------------- | --------------------------------------- | ---------------------------------------------------------------------- |
 | sub       | `odom`        | `nav_msgs/Odometry`                     | X, Y, psi (pose, world frame); vx, vy, r (twist, body frame)           |
 | sub       | `steer_angle` | `std_msgs/Float64`                      | measured road-wheel angle delta, rad                                   |
-| sub       | `reference`   | `nmpc_driving_msgs/Reference`           | N+1 `ReferencePoint` (x, y, psi, v); point k is k * dt after the solve |
+| sub       | `reference`   | `nmpc_driving_msgs/Reference`           | N+1 `ReferencePoint` (x, y, psi, v); point k at header.stamp + k * dt   |
 | sub       | `obstacles`   | `nmpc_driving_msgs/ObstaclePredictions` | per obstacle: N+1 `Circle` (x, y, radius incl. half-width and margin)  |
 | pub       | `cmd`         | `ackermann_msgs/AckermannDriveStamped`  | `drive.acceleration` (m/s^2), `drive.steering_angle_velocity` (rad/s)  |
 
@@ -101,27 +101,36 @@ stiffer than the old 80k guess; the solver now takes 5 RK4 steps per interval
 (Audibot body), was 0.9 m.
 
 Box car = the generated box car with the old parameters (#10, #13, #14);
-Audibot = `logs/test-19.log`, one headless run each.
+Audibot: min - max over 5 headless runs per scenario (`logs/runs-21-after-*.log`).
+
+Reference age (#21): `nmpc_node` resamples the reference at
+(odom stamp - reference stamp) + k dt, so a reference built from an older odom
+sample no longer starts behind the car. Unshifted, 3 of 5 headless speed runs
+held 0.3-0.4 m/s low; in 4 instrumented low runs the solver saw the reference
+40-60 ms old (car 0.2-0.6 m past its first point). With the shift, lane and
+crossing finish at 10 m/s instead of 9.6, with higher lateral acceleration and
+jerk and about 7 cm less crossing clearance than the single #19 runs (cause not
+analysed).
 
 | Scenario | Run              | min clearance [m] | lateral RMS [m] | max lat. accel [m/s^2] | p95 lat. jerk [m/s^3] | final speed [m/s] |
 | -------- | ---------------- | ----------------- | --------------- | ---------------------- | --------------------- | ----------------- |
 | lane     | gtest, box car   | 0.355             | 0.109           | 4.37                   | 8.22                  | 10.00             |
 | lane     | gtest, Audibot   | 0.354             | 0.079           | 5.05                   | 8.09                  | 10.00             |
 | lane     | Gazebo, box car  | 0.31              | 0.03            | 3.9 - 4.3              | 7.9 - 8.1             | 9.59 - 9.60       |
-| lane     | Gazebo, Audibot  | 0.351             | 0.080           | 5.08                   | 8.97                  | 9.66              |
+| lane     | Gazebo, Audibot  | 0.349 - 0.377     | 0.069 - 0.074   | 5.14 - 5.66            | 9.2 - 11.9            | 9.99 - 10.02      |
 | crossing | gtest, box car   | 0.353             |                 |                        |                       |                   |
 | crossing | gtest, Audibot   | 0.351             |                 |                        |                       |                   |
 | crossing | Gazebo, box car  | 0.36              | 0.03            | 3.1 - 3.3              | 6.7 - 7.4             | 9.64 - 9.67       |
-| crossing | Gazebo, Audibot  | 0.385             | 0.073           | 3.88                   | 6.73                  | 9.58              |
+| crossing | Gazebo, Audibot  | 0.307 - 0.319     | 0.059 - 0.064   | 4.53 - 5.51            | 8.1 - 9.2             | 10.02             |
 
 | Scenario    | Car     | high / low hold [m/s] | lateral RMS / max [m] | heading err max [rad] | peak lat. accel [m/s^2] | speed err RMS [m/s] |
 | ----------- | ------- | --------------------- | --------------------- | --------------------- | ----------------------- | ------------------- |
 | speed       | box car | 9.87 / 5.88           |                       |                       |                         | 0.180               |
-| speed       | Audibot | 10.02 / 5.97          |                       |                       |                         | 0.091               |
+| speed       | Audibot | 10.03 - 10.04 / 6.00  |                       |                       |                         | 0.082 - 0.084       |
 | curve       | box car | 9.85 / 5.88           | 0.060 / 0.144         | 0.094                 | 1.42                    | 0.188               |
-| curve       | Audibot | 9.62 / 5.79           | 0.061 / 0.158         | 0.075                 | 1.37                    | 0.327               |
+| curve       | Audibot | 10.03 / 6.01          | 0.055 - 0.058 / 0.145 - 0.153 | 0.075 - 0.078     | 1.48 - 1.49             | 0.078 - 0.082       |
 | curve_aware | box car | 9.96 / 7.07           | 0.092 / 0.188         | 0.101                 | 2.08                    | 0.115               |
-| curve_aware | Audibot | 10.03 / 7.13          | 0.056 / 0.145         | 0.081                 | 2.12                    | 0.106               |
+| curve_aware | Audibot | 10.03 - 10.04 / 7.14  | 0.055 - 0.056 / 0.142 - 0.143 | 0.080 - 0.081     | 2.12                    | 0.088 - 0.091       |
 
 Clearances are measured to the half-width each run used (0.9 m box car, 0.98 m
 Audibot), so the Audibot keeps about 8 cm more real gap at the same number.

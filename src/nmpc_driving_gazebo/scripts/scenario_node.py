@@ -32,7 +32,8 @@ fixed-target baseline. Both curve runs report max_lat_acc (|vx r|) and run_time
 visual-only green line on the road, and draw the driven path as a red line
 (gz marker, updated every TRAIL_PERIOD ticks).
 
-`log_file` (optional): CSV of t, s, x, y, v, v_ref, accel_cmd, lat_err, lat_acc per tick.
+`log_file` (optional): CSV of t, s, x, y, v, v_ref, accel_cmd, lat_err, lat_acc
+and v_cmd (cmd_adapter speed command, #21) per tick.
 """
 
 import csv
@@ -258,7 +259,7 @@ class Scenario(Node):
         self.t0 = None  # (wall, sim) at run start
         self.ox0 = None
         self.route = None
-        self.accel_cmd = math.nan
+        self.accel_cmd = self.v_cmd = math.nan
         self.kpi = dict(
             clearance=math.inf,
             lat_err=[],
@@ -276,7 +277,18 @@ class Scenario(Node):
             self.log_fh = open(log_file, "w", newline="")
             self.log = csv.writer(self.log_fh)
             self.log.writerow(
-                ["t", "s", "x", "y", "v", "v_ref", "accel_cmd", "lat_err", "lat_acc"]
+                [
+                    "t",
+                    "s",
+                    "x",
+                    "y",
+                    "v",
+                    "v_ref",
+                    "accel_cmd",
+                    "lat_err",
+                    "lat_acc",
+                    "v_cmd",
+                ]
             )
         self.prev_ay = None
 
@@ -291,6 +303,9 @@ class Scenario(Node):
             "cmd",
             lambda m: setattr(self, "accel_cmd", m.drive.acceleration),
             10,
+        )
+        self.create_subscription(
+            Twist, "cmd_vel", lambda m: setattr(self, "v_cmd", m.linear.x), 10
         )
         self.create_subscription(
             Clock,
@@ -355,7 +370,7 @@ class Scenario(Node):
 
         stamp = self.get_clock().now().to_msg()
         ref = Reference()
-        ref.header.stamp = stamp
+        ref.header.stamp = self.car.header.stamp  # nmpc_node shifts by its age (#21)
         k = self.kpi
         wall = self.get_clock().now().nanoseconds * 1e-9 - self.t0[0]
         if self.speed:
@@ -405,6 +420,7 @@ class Scenario(Node):
                         f"{self.accel_cmd:.3f}",
                         f"{lat:.3f}",
                         f"{ay:.3f}",
+                        f"{self.v_cmd:.3f}",
                     ]
                 )
             if s >= self.end_s:

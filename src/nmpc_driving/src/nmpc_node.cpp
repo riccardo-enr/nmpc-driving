@@ -2,7 +2,10 @@
 //
 // sub odom         nav_msgs/Odometry                 X, Y, psi; vx, vy, r (body)
 // sub steer_angle  std_msgs/Float64                  measured road-wheel angle
-// sub reference    nmpc_driving_msgs/Reference       horizon + 1 points
+// sub reference    nmpc_driving_msgs/Reference       horizon + 1 points, point 0
+//                                                    at header.stamp (same clock
+//                                                    as odom); resampled to the
+//                                                    odom stamp (#21)
 // sub obstacles    nmpc_driving_msgs/ObstaclePredictions (optional)
 // pub cmd          ackermann_msgs/AckermannDriveStamped  acceleration,
 //                                                        steering_angle_velocity
@@ -23,6 +26,8 @@
 #include "vehicle_params.hpp"
 
 namespace nmpc_driving {
+
+constexpr double kMaxRefAge = 0.5; // s, older: a clock mismatch, not latency
 
 using ackermann_msgs::msg::AckermannDriveStamped;
 using nav_msgs::msg::Odometry;
@@ -71,6 +76,13 @@ private:
     ref.reserve(ref_->points.size());
     for (const auto &pt : ref_->points)
       ref.push_back({pt.x, pt.y, pt.psi, pt.v});
+    // age of the reference at the state's time; an unstamped reference
+    // (stamp 0) or one from another clock is used as is
+    const rclcpp::Time ref_stamp(ref_->header.stamp, RCL_ROS_TIME);
+    const rclcpp::Time odom_stamp(odom_->header.stamp, RCL_ROS_TIME);
+    const double age = (odom_stamp - ref_stamp).seconds();
+    if (ref_stamp.nanoseconds() > 0 && age > 0.0 && age < kMaxRefAge)
+      ref = shift_reference(ref, age, params::kDt);
 
     std::vector<ObstaclePrediction> obstacles;
     if (obs_) {

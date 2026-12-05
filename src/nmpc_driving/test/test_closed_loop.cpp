@@ -141,3 +141,25 @@ TEST(Nmpc, RejectsWrongPredictionLength) {
   EXPECT_THROW(mpc.solve(s, lane_reference(s), {ObstaclePrediction(3)}),
                std::invalid_argument);
 }
+
+// #21: the reference resampled `age` s later starts at the car, not behind it.
+TEST(ShiftReference, InterpolatesAndExtrapolates) {
+  const double dt = 0.05;
+  std::vector<RefPoint> ref;
+  for (int k = 0; k < 5; ++k) // 10 m/s along x, yaw crossing +/-pi
+    ref.push_back({10.0 * dt * k, 0.0, M_PI - 0.1 + 0.05 * k, 10.0 + k});
+  EXPECT_EQ(shift_reference(ref, 0.0, dt).size(), ref.size());
+  EXPECT_DOUBLE_EQ(shift_reference(ref, 0.0, dt)[2].x, ref[2].x);
+  const auto s = shift_reference(ref, 0.02, dt); // 0.4 of a sample
+  ASSERT_EQ(s.size(), ref.size());
+  for (std::size_t k = 0; k < s.size(); ++k) {
+    EXPECT_NEAR(s[k].x, 10.0 * (dt * k + 0.02), 1e-12); // last: extrapolated
+    EXPECT_NEAR(s[k].v, 10.0 + k + 0.4, 1e-12);
+    EXPECT_NEAR(s[k].psi, M_PI - 0.1 + 0.05 * (k + 0.4), 1e-12);
+  }
+  ref[3].psi -= 2.0 * M_PI; // wrapped yaw: interpolate the short way
+  EXPECT_NEAR(std::remainder(shift_reference(ref, 0.02, dt)[2].psi -
+                                 (M_PI - 0.1 + 0.05 * 2.4),
+                             2.0 * M_PI),
+              0.0, 1e-12);
+}
