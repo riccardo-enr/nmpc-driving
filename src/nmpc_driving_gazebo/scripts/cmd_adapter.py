@@ -27,7 +27,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64
 
-STEER_JOINTS = ("front_left_steering_joint", "front_right_steering_joint")
+STEER_JOINTS = ("steer_fl_joint", "steer_fr_joint")
 PLUGIN_STEER_GAIN = 1.0  # 1/s, hard-coded in the Fortress AckermannSteering
 
 

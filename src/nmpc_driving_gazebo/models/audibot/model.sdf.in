@@ -1,0 +1,164 @@
+<?xml version="1.0" ?>
+<!-- Audibot (Audi R8) from robustify/audibot, blue_audibot/model.sdf at
+     9a35f21 (BSD-2-Clause, see LICENSE), ported to Fortress (#19):
+     - every link shifted by -1.368 m in x, so the model origin is the whole
+       vehicle's centre of gravity (chassis + wheels + steer links), like the
+       solver's (X, Y); rear axle at x = -1.368, front axle at x = 1.302
+     - Audibot's plugin, sensors, camera and base_footprint links dropped;
+       driven by the Fortress AckermannSteering system instead
+     - mesh paths and steering limit filled in by launch/sim.launch.py ($$ fields)
+     - wheel friction mu = 1 as the old box car and the ground -->
+<sdf version="1.8">
+  <model name="car">
+    <link name="chassis">
+      <pose>-1.368 0 0.36 0 0 0</pose>
+      <visual name="visual">
+        <pose>1.37 0 0.03 0 0 0</pose>
+        <geometry><mesh><uri>file://$meshes/body.dae</uri></mesh></geometry>
+      </visual>
+      <collision name="collision">
+        <pose>1.37 0 0.03 0 0 0</pose>
+        <geometry><mesh><uri>file://$meshes/body_collision.stl</uri></mesh></geometry>
+      </collision>
+      <inertial>
+        <pose>1.37 0 0.03 0 0 0</pose>
+        <mass>1620.0</mass>
+        <inertia>
+          <ixx>556.54</ixx><iyy>1819.6</iyy><izz>1954.3</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+    </link>
+
+    <link name="wheel_rl">
+      <pose>-1.368 0.8 0.361 -1.57079632679 0 0</pose>
+      <visual name="visual">
+        <pose>0 0 0 1.57079632679 3.1415926535 0</pose>
+        <geometry><mesh><uri>file://$meshes/wheel.dae</uri></mesh></geometry>
+      </visual>
+      <collision name="collision">
+        <geometry><cylinder><radius>0.36</radius><length>0.25</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+      </collision>
+      <inertial>
+        <mass>40.0</mass>
+        <inertia><ixx>1.5043</ixx><iyy>1.5043</iyy><izz>2.5920</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+    </link>
+    <link name="wheel_rr">
+      <pose>-1.368 -0.8 0.361 -1.57079632679 0 0</pose>
+      <visual name="visual">
+        <pose>0 0 0 1.57079632679 0 0</pose>
+        <geometry><mesh><uri>file://$meshes/wheel.dae</uri></mesh></geometry>
+      </visual>
+      <collision name="collision">
+        <geometry><cylinder><radius>0.36</radius><length>0.25</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+      </collision>
+      <inertial>
+        <mass>40.0</mass>
+        <inertia><ixx>1.5043</ixx><iyy>1.5043</iyy><izz>2.5920</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+    </link>
+    <link name="wheel_fl">
+      <pose>1.302 0.819 0.361 -1.57079632679 0 0</pose>
+      <visual name="visual">
+        <pose>0 0 0 1.57079632679 3.1415926535 0</pose>
+        <geometry><mesh><uri>file://$meshes/wheel.dae</uri></mesh></geometry>
+      </visual>
+      <collision name="collision">
+        <geometry><cylinder><radius>0.36</radius><length>0.25</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+      </collision>
+      <inertial>
+        <mass>40.0</mass>
+        <inertia><ixx>1.5043</ixx><iyy>1.5043</iyy><izz>2.5920</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+    </link>
+    <link name="wheel_fr">
+      <pose>1.302 -0.819 0.361 -1.57079632679 0 0</pose>
+      <visual name="visual">
+        <pose>0 0 0 1.57079632679 0 0</pose>
+        <geometry><mesh><uri>file://$meshes/wheel.dae</uri></mesh></geometry>
+      </visual>
+      <collision name="collision">
+        <geometry><cylinder><radius>0.36</radius><length>0.25</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+      </collision>
+      <inertial>
+        <mass>40.0</mass>
+        <inertia><ixx>1.5043</ixx><iyy>1.5043</iyy><izz>2.5920</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+    </link>
+
+    <link name="steer_fl">
+      <pose>1.302 0.819 0.361 0 0 0</pose>
+      <inertial><mass>1.0</mass><inertia><ixx>0.05</ixx><iyy>0.05</iyy><izz>0.05</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+    </link>
+    <link name="steer_fr">
+      <pose>1.302 -0.819 0.361 0 0 0</pose>
+      <inertial><mass>1.0</mass><inertia><ixx>0.05</ixx><iyy>0.05</iyy><izz>0.05</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+    </link>
+
+    <joint name="steer_fl_joint" type="revolute">
+      <parent>chassis</parent><child>steer_fl</child>
+      <axis><xyz>0 0 1</xyz><limit><lower>-$steer</lower><upper>$steer</upper><velocity>5</velocity><effort>5000</effort></limit></axis>
+    </joint>
+    <joint name="steer_fr_joint" type="revolute">
+      <parent>chassis</parent><child>steer_fr</child>
+      <axis><xyz>0 0 1</xyz><limit><lower>-$steer</lower><upper>$steer</upper><velocity>5</velocity><effort>5000</effort></limit></axis>
+    </joint>
+    <joint name="wheel_fl_joint" type="revolute">
+      <parent>steer_fl</parent><child>wheel_fl</child>
+      <axis><xyz>0 0 1</xyz><dynamics><damping>0.1</damping></dynamics></axis>
+    </joint>
+    <joint name="wheel_fr_joint" type="revolute">
+      <parent>steer_fr</parent><child>wheel_fr</child>
+      <axis><xyz>0 0 1</xyz><dynamics><damping>0.1</damping></dynamics></axis>
+    </joint>
+    <joint name="wheel_rl_joint" type="revolute">
+      <parent>chassis</parent><child>wheel_rl</child>
+      <axis><xyz>0 0 1</xyz><dynamics><damping>0.1</damping></dynamics></axis>
+    </joint>
+    <joint name="wheel_rr_joint" type="revolute">
+      <parent>chassis</parent><child>wheel_rr</child>
+      <axis><xyz>0 0 1</xyz><dynamics><damping>0.1</damping></dynamics></axis>
+    </joint>
+
+    <plugin filename="ignition-gazebo-ackermann-steering-system"
+            name="gz::sim::systems::AckermannSteering">
+      <left_joint>wheel_fl_joint</left_joint>
+      <left_joint>wheel_rl_joint</left_joint>
+      <right_joint>wheel_fr_joint</right_joint>
+      <right_joint>wheel_rr_joint</right_joint>
+      <left_steering_joint>steer_fl_joint</left_steering_joint>
+      <right_steering_joint>steer_fr_joint</right_steering_joint>
+      <kingpin_width>1.638</kingpin_width>
+      <!-- the plugin's minimum turning radius is wheel_base / sin(limit), so
+           asin(tan(steer)) gives a centre steer angle of exactly steer -->
+      <steering_limit>$plugin_steering_limit</steering_limit>
+      <wheel_base>2.67</wheel_base>
+      <wheel_separation>1.6</wheel_separation>
+      <wheel_radius>0.36</wheel_radius>
+      <!-- no min/max velocity or acceleration: in Fortress they also limit the
+           angular command (min_velocity 0 blocks right turns). cmd_adapter
+           enforces the limits instead. -->
+      <!-- its wheel odometry would share /model/car/odometry with the
+           ground-truth OdometryPublisher below -->
+      <odom_topic>/model/car/wheel_odometry</odom_topic>
+      <tf_topic>/model/car/wheel_tf</tf_topic>
+    </plugin>
+    <plugin filename="ignition-gazebo-odometry-publisher-system"
+            name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>odom</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <dimensions>3</dimensions>
+      <odom_publish_frequency>50</odom_publish_frequency>
+    </plugin>
+    <plugin filename="ignition-gazebo-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+      <joint_name>steer_fl_joint</joint_name>
+      <joint_name>steer_fr_joint</joint_name>
+    </plugin>
+  </model>
+</sdf>

@@ -1,13 +1,25 @@
 # Single source of truth for the solver model and the test plant.
 # Changing a value needs `pixi run codegen` (the solver bakes it in).
 
-vehicle:            # mid-size passenger car, linear tire model
-  mass: 1500.0      # kg
-  yaw_inertia: 2500.0   # kg m^2
-  lf: 1.2           # CoG to front axle, m
-  lr: 1.6           # CoG to rear axle, m
-  cf: 80000.0       # front cornering stiffness (axle), N/rad
-  cr: 80000.0       # rear cornering stiffness (axle), N/rad
+# Audibot (Audi R8) Gazebo model, linear tire model (#19). From
+# nmpc_driving_gazebo/models/audibot/model.sdf.in (= upstream blue_audibot),
+# x from the rear axle: chassis 1620 kg at x = 1.37 (Izz 1954.3), 4 wheels
+# 40 kg at x = 0 / 2.67, y = +/-0.8 / +/-0.819 (vertical-axis inertia 1.5043,
+# their ixx: the links are rolled -pi/2), 2 steer links 1 kg at the front
+# wheels (Izz 0.05).
+#   mass = 1620 + 4*40 + 2*1 = 1782 kg
+#   x_cog = (1620*1.37 + 80*0 + 82*2.67) / 1782 = 1.368 m -> lr = 1.368, lf = 2.67 - 1.368
+#   Izz about the CoG = sum(Izz_i + m_i ((x_i - x_cog)^2 + y_i^2)) = 2355.3 kg m^2
+vehicle:
+  mass: 1782.0      # kg
+  yaw_inertia: 2355.3   # kg m^2
+  lf: 1.302         # CoG to front axle, m
+  lr: 1.368         # CoG to rear axle, m
+  # step-steer fit in Gazebo (scenario:=step_steer, docs/sysid/step_steer-audibot.csv):
+  # 9 left-turn points, 6-10 m/s, 1.5-3.5 m/s^2; R^2 0.82 front / 0.88 rear.
+  # Rigid wheel contact is near-kinematic (slip ~1e-3 rad), hence the size.
+  cf: 741000.0      # front cornering stiffness (axle), N/rad
+  cr: 1177000.0     # rear cornering stiffness (axle), N/rad
 
 limits:
   steer: 0.5        # road-wheel angle, +/- rad
