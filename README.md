@@ -10,8 +10,9 @@ built on [acados](https://github.com/acados/acados) and packaged as a ROS 2
   rate, steer angle)
 - Input: `u = [accel, steer_rate]`
 - Tires: linear cornering stiffness, slip angles from `atan2` (valid for
-  `vx >= vx_min` = 6 m/s: below 5.85 m/s the RK4 nodes are unstable and the
-  solve would never return, so `Nmpc::solve` refuses it, #24)
+  `vx >= vx_min` = 1 m/s; `Nmpc::solve` refuses slower states). Integrator:
+  Radau IIA (implicit, 2 stages, one step per node), stable at any speed; the
+  earlier explicit RK4 hung the solver below 5.85 m/s (#24, #29)
 - Obstacles: up to `max_obstacles` keep-out circles `[ox, oy, R]`, one per
   shooting node (a predicted trajectory, so moving obstacles work;
   `Nmpc::stationary()` repeats one circle for a static obstacle), enforced as
@@ -98,7 +99,8 @@ cf = 741k, cr = 1.18M N/rad (R^2 0.82 / 0.88). Gazebo's rigid wheel
 contact is near-kinematic (slip ~1e-3 rad), so the tires are about 10x
 stiffer than the old 80k guess; the solver now takes 5 RK4 steps per interval
 (1 step was unstable), which raised the gtest solve time from 1.0 to 2.8 ms p50
-(p99 4.4 ms, budget 10 ms). Half-width for clearance and keep-out: 0.98 m
+(p99 4.4 ms, budget 10 ms). Since #29 one implicit Radau IIA step per interval
+replaces them (stable at any speed, bench p99 3.1 ms). Half-width for clearance and keep-out: 0.98 m
 (Audibot body), was 0.9 m.
 
 Box car = the generated box car with the old parameters (#10, #13, #14);
@@ -171,9 +173,8 @@ projects the lane mask (`lane_mask` topic) onto the ground, fits a cubic to the
 midpoints of the two lines, continues it at the end curvature and publishes the
 reference at the constant `speed`, stamped with the image time. Odometry places
 the path in the world frame. The GUI shows both camera images and the fitted
-path (yellow). Keep `speed` >= 6 m/s (`vx_min`; below 5.85 m/s `Nmpc::solve`
-refuses to solve, #24). The car starts from rest: `nmpc_node` publishes nothing
-until the `cmd_adapter` launch ramp passes 5.85 m/s. Headless runs, lateral
+path (yellow). The car starts from rest: `nmpc_node` publishes nothing until
+the `cmd_adapter` launch ramp passes `vx_min` (1 m/s). Headless runs, lateral
 error against the true route:
 
 | speed [m/s] | lateral RMS / max [m] | heading err max [rad] | peak lat. accel [m/s^2] |
@@ -197,10 +198,13 @@ the closed-loop lane scenario 20 times (3200 solves, N = 40) and writes
 | Hardware          | BLASFEO           | Mode             | p50 [ms] | p99 [ms] | max [ms] | QP p50 / lin p50 [ms] | CSV                                           |
 | ----------------- | ----------------- | ---------------- | -------- | -------- | -------- | --------------------- | --------------------------------------------- |
 | AMD Ryzen 7 7840U | X64_INTEL_HASWELL | default governor | 0.98     | 2.13     | 3.32     | 0.33 / 0.62           | [pc-ryzen7840u](docs/bench/pc-ryzen7840u.csv) |
+| AMD Ryzen 7 7840U, Radau IIA (#29) | X64_INTEL_HASWELL | default governor | 2.67 | 3.11 | 3.52 | 0.34 / 2.33 | [pc-ryzen7840u-radau](docs/bench/pc-ryzen7840u-radau.csv) |
 | Jetson Orin       | pending (#3)      |                  |          |          |          |                       |                                               |
 
-The PC row predates #19 (box-car model, 1 RK4 step); the Audibot solver with 5
-steps measured 2.8 / 4.4 ms p50 / p99 in the gtest. QP iterations: mean 5.2, max 13 (cap 50). The benchmark prints how many solves
+The first PC row predates #19 (box-car model, 1 RK4 step); the Audibot solver
+with 5 RK4 steps measured 2.87 / 4.24 ms p50 / p99 in the same bench. The Radau
+row is the current solver: one implicit step per interval, so the
+linearization (integration and sensitivities, 2.3 ms) is most of the time. QP iterations: mean 5.2, max 13 (cap 50). The benchmark prints how many solves
 reach the cap; it should stay 0.
 
 ## License
