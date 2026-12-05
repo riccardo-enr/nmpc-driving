@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <vector>
 
 struct nmpc_solver_capsule;
@@ -69,5 +71,28 @@ private:
   bool initialized_ = false;
   int status_ = 0;
 };
+
+// Reference sampled `age` s later (#21): point k at age + k dt, linear
+// interpolation between the samples (psi along the shorter arc), linear
+// extrapolation past the last one. A reference built from an older state than
+// the solver's x0 otherwise starts behind the car, and the position cost holds
+// the speed below the reference speed.
+inline std::vector<RefPoint> shift_reference(const std::vector<RefPoint> &ref,
+                                             double age, double dt) {
+  if (ref.size() < 2 || !(age > 0.0))
+    return ref;
+  std::vector<RefPoint> out(ref.size());
+  const int last = static_cast<int>(ref.size()) - 2; // last segment start
+  for (std::size_t k = 0; k < ref.size(); ++k) {
+    const double t = age / dt + static_cast<double>(k);
+    const int i = std::min(static_cast<int>(t), last);
+    const double f = t - i;
+    const RefPoint &a = ref[i], &b = ref[i + 1];
+    const double dpsi = std::remainder(b.psi - a.psi, 2.0 * M_PI);
+    out[k] = {a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), a.psi + f * dpsi,
+              a.v + f * (b.v - a.v)};
+  }
+  return out;
+}
 
 } // namespace nmpc_driving
