@@ -33,6 +33,7 @@ src/nmpc_driving/
   bench/                           solve-time benchmark
   test/                            closed-loop gtest and node launch test (fake plant)
 src/nmpc_driving_msgs/             Reference and ObstaclePredictions messages
+src/nmpc_driving_gazebo/           Gazebo Fortress car, world, adapter, scenario, launch
 ```
 
 ## Build
@@ -56,17 +57,48 @@ ros2 run nmpc_driving nmpc_node
 ```
 
 One RTI step per timer tick (dt = 0.05 s, 20 Hz). Nothing is published until
-`odom`, `steer_angle` and `reference` have all arrived; `obstacles` is
-optional. A non-zero acados status logs a throttled warning and the RTI output
-is still published.
+`odom`, `steer_angle` and `reference` have all arrived; `obstacles` is optional.
+A non-zero acados status logs a throttled warning and the RTI output is still
+published.
 
-| Direction | Topic         | Type                                    | Content                                                                       |
-| --------- | ------------- | --------------------------------------- | ----------------------------------------------------------------------------- |
-| sub       | `odom`        | `nav_msgs/Odometry`                     | X, Y, psi (pose, world frame); vx, vy, r (twist, body frame)                  |
-| sub       | `steer_angle` | `std_msgs/Float64`                      | measured road-wheel angle delta, rad                                          |
-| sub       | `reference`   | `nmpc_driving_msgs/Reference`           | N+1 `ReferencePoint` (x, y, psi, v); point k is k * dt after the solve        |
-| sub       | `obstacles`   | `nmpc_driving_msgs/ObstaclePredictions` | per obstacle: N+1 `Circle` (x, y, radius incl. half-width and margin)         |
-| pub       | `cmd`         | `ackermann_msgs/AckermannDriveStamped`  | `drive.acceleration` (m/s^2), `drive.steering_angle_velocity` (rad/s)         |
+| Direction | Topic         | Type                                    | Content                                                                |
+| --------- | ------------- | --------------------------------------- | ---------------------------------------------------------------------- |
+| sub       | `odom`        | `nav_msgs/Odometry`                     | X, Y, psi (pose, world frame); vx, vy, r (twist, body frame)           |
+| sub       | `steer_angle` | `std_msgs/Float64`                      | measured road-wheel angle delta, rad                                   |
+| sub       | `reference`   | `nmpc_driving_msgs/Reference`           | N+1 `ReferencePoint` (x, y, psi, v); point k is k * dt after the solve |
+| sub       | `obstacles`   | `nmpc_driving_msgs/ObstaclePredictions` | per obstacle: N+1 `Circle` (x, y, radius incl. half-width and margin)  |
+| pub       | `cmd`         | `ackermann_msgs/AckermannDriveStamped`  | `drive.acceleration` (m/s^2), `drive.steering_angle_velocity` (rad/s)  |
+
+## Gazebo
+
+Closed loop against a Gazebo Fortress car (`src/nmpc_driving_gazebo`): the same
+lane and crossing scenarios as the gtest, with Gazebo's contact physics instead
+of the solver's linear tires.
+
+```sh
+ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane      # or crossing; gui:=false for headless
+```
+
+The car is rendered from `vehicle.yaml` and driven by the built-in
+`AckermannSteering` system. `cmd_adapter` ramps it to 10 m/s, then turns `cmd`
+into the plugin's speed and yaw-rate command; `scenario_node` starts the run
+when the car passes x = 0, publishes the reference and obstacle prediction, and
+prints the KPIs after 8 s. `pixi run test` runs both scenarios headless and
+checks clearance >= 0, no acados status warning, `cmd` at 20 Hz +/- 5 %, final
+speed 10 +/- 0.5 m/s and real-time factor >= 0.9.
+
+| Scenario | Run    | min clearance [m] | lateral RMS [m] | max lat. accel [m/s^2] | p95 lat. jerk [m/s^3] | final speed [m/s] |
+| -------- | ------ | ----------------- | --------------- | ---------------------- | --------------------- | ----------------- |
+| lane     | gtest  | 0.355             | 0.109           | 4.37                   | 8.22                  | 10.00             |
+| lane     | Gazebo | 0.31              | 0.03            | 3.9 - 4.3              | 7.9 - 8.1             | 9.59 - 9.60       |
+| crossing | gtest  | 0.353             |                 |                        |                       |                   |
+| crossing | Gazebo | 0.36              | 0.03            | 3.1 - 3.3              | 6.7 - 7.4             | 9.64 - 9.67       |
+
+Gazebo ranges are over two headless runs. Fortress quirks the setup works
+around: the plugin's velocity and acceleration limits also clamp the yaw-rate
+command (so none are set), its steering is a fixed gain of 1/s (the adapter
+commands measured angle + steer_rate x 1 s), and its wheel odometry shares the
+ground-truth topic by default (moved to `wheel_odometry`).
 
 ## Solve time
 
