@@ -37,13 +37,13 @@ def load_runs(runs):
     x, y = [], []
     for run in runs:
         for rgb in sorted(run.glob("rgb_*.png")):
+            mask = rgb.with_name(rgb.name.replace("rgb_", "mask_"))
+            if not mask.exists():  # run stopped between the two saves
+                print(f"skip {rgb.relative_to(DATA)}: no mask", flush=True)
+                continue
             x.append(np.array(Image.open(rgb)))
-            y.append(
-                np.array(Image.open(rgb.with_name(rgb.name.replace("rgb_", "mask_"))))
-            )
-    return torch.from_numpy(np.stack(x)).permute(0, 3, 1, 2), torch.from_numpy(
-        np.stack(y)
-    ).long()
+            y.append(np.array(Image.open(mask)))
+    return torch.from_numpy(np.stack(x)).permute(0, 3, 1, 2), torch.from_numpy(np.stack(y)).long()
 
 
 def lane_iou(model, x, y) -> float:
@@ -69,9 +69,7 @@ def main():
     torch.set_num_threads(a.threads)
 
     runs = sorted(
-        d
-        for d in DATA.iterdir()
-        if (d / "meta.csv").exists() and re.search(r"-s\d+$", d.name)
+        d for d in DATA.iterdir() if (d / "meta.csv").exists() and re.search(r"-s\d+$", d.name)
     )
     val_runs = [d for d in runs if d.name.endswith(f"-s{VAL_SEED}")]
     train_runs = [d for d in runs if d not in val_runs]
@@ -118,9 +116,7 @@ def main():
         )
         if iou > best:
             best = iou
-            save_checkpoint(
-                path, a.kind, model, val_iou=iou, epoch=epoch, history=history
-            )
+            save_checkpoint(path, a.kind, model, val_iou=iou, epoch=epoch, history=history)
     print(f"best val lane IoU {best:.3f} -> {path}")
 
 
