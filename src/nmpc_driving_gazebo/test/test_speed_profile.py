@@ -1,13 +1,14 @@
-"""SpeedProfile and profile_reference (#13): holds, ramp accelerations, and a
-horizon whose x is the integral of v."""
+"""SpeedProfile, Route and profile_reference (#13, #14): holds, ramp
+accelerations, route geometry, and a horizon whose arc length is the integral of v."""
 
+import math
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from scenario_node import SpeedProfile, profile_reference  # noqa: E402
+from scenario_node import Route, SpeedProfile, profile_reference  # noqa: E402
 
 DT, N = 0.05, 40
 
@@ -32,7 +33,7 @@ def test_ramp_acceleration():
 def test_reference_is_consistent():
     p = SpeedProfile()
     for s0 in [0.0, 30.0, 50.0, 90.0, 110.0, 200.0]:
-        pts = profile_reference(p, 5.0, s0, DT, N)
+        pts = profile_reference(p, Route(5.0), s0, DT, N)
         assert len(pts) == N + 1 and pts[0].x == 5.0 + s0
         for a, b in zip(pts, pts[1:]):
             assert (b.x - a.x) / DT == pytest.approx(a.v)
@@ -42,3 +43,31 @@ def test_reference_is_consistent():
 def test_bad_parameters():
     with pytest.raises(ValueError):
         SpeedProfile(v_high=6.0, v_low=10.0)
+
+
+def test_route_geometry():
+    """Route (#14): pose/project round trip, continuous pose and yaw at both
+    joints, lateral sign (left > 0)."""
+    p = SpeedProfile()
+    r = Route(2.0, p.s_low, (p.s_rise - p.s_low) / (math.pi / 2), math.pi / 2)
+    assert r.radius == pytest.approx(80.0 / math.pi)
+    assert r.pose(r.s_exit) == pytest.approx((2.0 + p.s_low + r.radius, r.radius, math.pi / 2))
+    for s in [0.0, 30.0, 56.0, 70.0, 96.0, 140.0]:
+        x, y, psi = r.pose(s)
+        assert r.project(x, y) == pytest.approx((s, 0.0), abs=1e-9)
+        # 0.3 m to the left of the route
+        assert r.project(x - 0.3 * math.sin(psi), y + 0.3 * math.cos(psi)) == pytest.approx((s, 0.3), abs=1e-9)
+    for joint in [r.l1, r.s_exit]:
+        a, b = r.pose(joint - 1e-6), r.pose(joint + 1e-6)
+        assert b == pytest.approx(a, abs=1e-5)
+
+
+def test_curve_reference():
+    p = SpeedProfile()
+    r = Route(0.0, p.s_low, (p.s_rise - p.s_low) / (math.pi / 2), math.pi / 2)
+    for s0 in [40.0, 50.0, 90.0, 100.0]:
+        pts = profile_reference(p, r, s0, DT, N)
+        for a, b in zip(pts, pts[1:]):
+            # chord <= arc = v dt, and yaw turns at most v dt / R per sample
+            assert math.hypot(b.x - a.x, b.y - a.y) == pytest.approx(a.v * DT, rel=1e-3)
+            assert abs(b.psi - a.psi) <= a.v * DT / r.radius + 1e-12

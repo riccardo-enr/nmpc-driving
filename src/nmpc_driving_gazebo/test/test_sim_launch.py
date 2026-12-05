@@ -1,10 +1,13 @@
-"""Headless Gazebo closed loop (#10), lane, crossing and speed (#13) scenarios.
+"""Headless Gazebo closed loop (#10), lane, crossing, speed (#13) and curve (#14) scenarios.
 
 Must pass: min clearance >= 0 (obstacle scenarios), no "acados status" warning
 from nmpc_node, cmd at 20 Hz +/- 5 %, final speed 10 +/- 0.5 m/s, real-time
 factor >= 0.9 (the node runs on a wall timer). Speed scenario: also the mean speed
 of the 10 m/s hold and of the 6 m/s hold (25 m to 10 m before each hold ends,
-outside the NMPC preview) within 0.5 m/s. Lateral RMS,
+outside the NMPC preview) within 0.5 m/s. Curve scenario (90 deg left bend
+driven in the 6 m/s hold): the same hold speeds, lateral error RMS <= 0.3 m
+and max <= 0.6 m, heading error <= 0.15 rad (both from 20 m into the run), and
+no reference-yaw jump. Lateral RMS,
 peak lateral acceleration, jerk, speed error and commanded acceleration are
 printed by scenario_node, not checked.
 """
@@ -27,11 +30,12 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 RATE_HZ, RATE_TOL = 20.0, 0.05
 V_REF, V_TOL = 10.0, 0.5
 MIN_RTF = 0.9
-TIMEOUT = 90.0  # s, startup + launch ramp + run (8 s, speed: about 16 s)
+LAT_RMS, LAT_MAX, HEADING_MAX = 0.3, 0.6, 0.15  # m, m, rad (curve)
+TIMEOUT = 90.0  # s, startup + launch ramp + run (8 s, speed and curve: about 18 s)
 
 
 @pytest.mark.launch_test
-@launch_testing.parametrize("scenario", ["lane", "crossing", "speed"])
+@launch_testing.parametrize("scenario", ["lane", "crossing", "speed", "curve"])
 def generate_test_description(scenario):
     sim = Path(get_package_share_directory("nmpc_driving_gazebo"), "launch", "sim.launch.py")
     return launch.LaunchDescription([
@@ -71,7 +75,12 @@ class TestSim(unittest.TestCase):
         print(f"{scenario}: {values}")
 
         self.assertGreaterEqual(values["rtf"], MIN_RTF, "sim slower than real time: wall-timer node invalid")
-        if scenario == "speed":
+        if scenario == "curve":
+            self.assertLessEqual(values["lateral_rms"], LAT_RMS)
+            self.assertLessEqual(values["lateral_max"], LAT_MAX)
+            self.assertLessEqual(values["heading_err_max"], HEADING_MAX)
+            self.assertLessEqual(values["ref_psi_excess"], 1e-6, "reference yaw jumps")
+        if scenario in ("speed", "curve"):
             self.assertAlmostEqual(values["hold_high_speed"], values["v_high"], delta=V_TOL)
             self.assertAlmostEqual(values["hold_low_speed"], values["v_low"], delta=V_TOL)
         else:
