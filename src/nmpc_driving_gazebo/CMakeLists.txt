@@ -3,8 +3,9 @@ project(nmpc_driving_gazebo)
 
 find_package(ament_cmake REQUIRED)
 
-install(DIRECTORY launch models worlds DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY config launch models worlds DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/cmd_adapter.py scripts/scenario_node.py scripts/step_steer.py
+  scripts/lane_node.py
   DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
@@ -14,6 +15,7 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_speed_profile test/test_speed_profile.py)
   ament_add_pytest_test(test_step_steer test/test_step_steer.py)
+  ament_add_pytest_test(test_lane_fit test/test_lane_fit.py)
 endif()
 
 ament_package()
