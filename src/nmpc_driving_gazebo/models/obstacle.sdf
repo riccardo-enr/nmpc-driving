@@ -1,0 +1,28 @@
+<?xml version="1.0" ?>
+<!-- 1 m radius obstacle (the gtest's), gravity off so VelocityControl can slide
+     it across the lane; odometry gives its ground-truth position. -->
+<sdf version="1.8">
+  <model name="obstacle">
+    <link name="link">
+      <gravity>false</gravity>
+      <inertial>
+        <mass>100</mass>
+        <inertia><ixx>44</ixx><iyy>44</iyy><izz>50</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+      <collision name="collision">
+        <geometry><cylinder><radius>1.0</radius><length>1.5</length></cylinder></geometry>
+      </collision>
+      <visual name="visual">
+        <geometry><cylinder><radius>1.0</radius><length>1.5</length></cylinder></geometry>
+        <material><ambient>0.9 0.2 0.1 1</ambient><diffuse>0.9 0.2 0.1 1</diffuse></material>
+      </visual>
+    </link>
+    <plugin filename="ignition-gazebo-velocity-control-system"
+            name="gz::sim::systems::VelocityControl"/>
+    <plugin filename="ignition-gazebo-odometry-publisher-system"
+            name="gz::sim::systems::OdometryPublisher">
+      <dimensions>2</dimensions>
+      <odom_publish_frequency>50</odom_publish_frequency>
+    </plugin>
+  </model>
+</sdf>

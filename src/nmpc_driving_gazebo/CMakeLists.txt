@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.16)
+project(nmpc_driving_gazebo)
+
+find_package(ament_cmake REQUIRED)
+
+install(DIRECTORY launch models worlds DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS scripts/cmd_adapter.py scripts/scenario_node.py
+  DESTINATION lib/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  find_package(launch_testing_ament_cmake REQUIRED)
+  # own ROS domain: colcon may run the nmpc_driving launch test at the same time
+  add_launch_test(test/test_sim_launch.py TIMEOUT 240 ENV ROS_DOMAIN_ID=42)
+endif()
+
+ament_package()
