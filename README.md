@@ -4,7 +4,7 @@ NMPC trajectory tracking with obstacle avoidance for a dynamic bicycle model,
 built on [acados](https://github.com/acados/acados) and packaged as a ROS 2
 (ament_cmake) C++ library.
 
-![Crossing obstacle at 10 m/s](docs/demo/crossing.gif)
+![Camera lane reference on the curve route](docs/demo/curve_camera.gif)
 
 | Scenario                                   | What it shows                                                            | KPIs (one headless Gazebo run)                                               |
 | ------------------------------------------ | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
