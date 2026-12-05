@@ -26,7 +26,7 @@ limits:
   steer_rate: 0.5   # +/- rad/s
   accel_min: -6.0   # m/s^2
   accel_max: 3.0    # m/s^2
-  vx_min: 6.0       # m/s, ERK nodes are unstable below 5.85 m/s (#24)
+  vx_min: 1.0       # m/s, the slip-angle model is singular at standstill
 
 mpc:
   horizon: 40       # shooting intervals (2 s: 1 s saw the obstacle too late, #4)

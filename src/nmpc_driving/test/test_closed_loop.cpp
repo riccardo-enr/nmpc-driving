@@ -164,12 +164,17 @@ TEST(ShiftReference, InterpolatesAndExtrapolates) {
               0.0, 1e-12);
 }
 
-// #24: a first solve from 1.465 m/s (unstable ERK nodes) never returned; it
-// must now be refused at once.
-TEST(Nmpc, RefusesUnstableSpeed) {
+// #24/#29: a first solve from 1.465 m/s, 0.5 m off the lane, never returned
+// with ERK; with Radau IIA it converges. Below vx_min it is refused.
+TEST(Nmpc, SolvesFromLowSpeed) {
   Nmpc mpc;
   const State slow{-16.90, 0.50, 0.0, 1.465, 0.0, 0.0, 0.0};
-  EXPECT_THROW(mpc.solve(slow, lane_reference(slow), {}), std::invalid_argument);
+  const Input u = mpc.solve(slow, lane_reference(slow), {});
+  EXPECT_EQ(mpc.status(), 0);
+  EXPECT_TRUE(std::isfinite(u.accel) && std::isfinite(u.steer_rate));
+  State below = slow;
+  below[kVx] = 0.5 * params::kVxMin;
+  EXPECT_THROW(mpc.solve(below, lane_reference(below), {}), std::invalid_argument);
   State nan_vx = kStart;
   nan_vx[kVx] = std::nan("");
   EXPECT_THROW(mpc.solve(nan_vx, lane_reference(kStart), {}), std::invalid_argument);
