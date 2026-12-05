@@ -101,4 +101,22 @@ inline std::vector<RefPoint> shift_reference(const std::vector<RefPoint> &ref,
   return out;
 }
 
+// Obstacle prediction sampled `age` s later (#23), as shift_reference: an
+// obstacle built from older data than x0 otherwise lags where it really is.
+inline ObstaclePrediction shift_prediction(const ObstaclePrediction &pred,
+                                           double age, double dt) {
+  if (pred.size() < 2 || !(age > 0.0))
+    return pred;
+  ObstaclePrediction out(pred.size());
+  const int last = static_cast<int>(pred.size()) - 2;
+  for (std::size_t k = 0; k < pred.size(); ++k) {
+    const double t = age / dt + static_cast<double>(k);
+    const int i = std::min(static_cast<int>(t), last);
+    const double f = t - i;
+    const Obstacle &a = pred[i], &b = pred[i + 1];
+    out[k] = {a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), a.radius};
+  }
+  return out;
+}
+
 } // namespace nmpc_driving

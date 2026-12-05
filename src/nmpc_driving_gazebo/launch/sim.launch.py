@@ -216,7 +216,12 @@ def setup(context):
             ),  # ground truth feeds the generic mask topic
         ],
     )
-    nmpc = Node(package="nmpc_driving", executable="nmpc_node", output="screen")
+    nmpc = Node(
+        package="nmpc_driving",
+        executable="nmpc_node",
+        output="screen",
+        parameters=[{"log_ticks": LaunchConfiguration("log_ticks").perform(context) == "true"}],
+    )
     adapter = Node(
         package="nmpc_driving_gazebo", executable="cmd_adapter.py", output="screen"
     )
@@ -339,6 +344,9 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "gui", default_value="true", description="show the Gazebo GUI"
+            ),
+            DeclareLaunchArgument(
+                "log_ticks", default_value="false", description="nmpc_node: one TICK line per solve (#23)"
             ),
             *[
                 DeclareLaunchArgument(k, default_value=v, description="speed profile")
