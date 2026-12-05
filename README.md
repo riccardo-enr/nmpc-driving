@@ -94,6 +94,22 @@ speed 10 +/- 0.5 m/s and real-time factor >= 0.9.
 | crossing | gtest  | 0.353             |                 |                        |                       |                   |
 | crossing | Gazebo | 0.36              | 0.03            | 3.1 - 3.3              | 6.7 - 7.4             | 9.64 - 9.67       |
 
+Curve-aware speed (#15): same route (straight, 90 deg left bend of R = 25.5 m,
+straight), headless runs. Fixed-target is the #14 profile (10 -> 6 -> 10 m/s by
+distance, the bend sits in the 6 m/s hold). Curve-aware caps the speed at
+sqrt(a_lat R) = 7.1 m/s for a 2.0 m/s^2 budget, brakes at 2 m/s^2 to reach it at
+the bend entry and accelerates at 1.5 m/s^2 from the exit
+(`scenario:=curve_aware [a_lat:=2.0]`).
+
+| Run          | bend speed [m/s] | peak lat. accel [m/s^2] | lateral RMS / max [m] | heading err max [rad] | run time [s] |
+| ------------ | ---------------- | ----------------------- | --------------------- | --------------------- | ------------ |
+| fixed-target | 5.88             | 1.42                    | 0.060 / 0.144         | 0.094                 | 18.19        |
+| curve-aware  | 7.07             | 2.08                    | 0.092 / 0.188         | 0.101                 | 16.41        |
+
+Curve-aware drives the bend 1.2 m/s faster and finishes the same 142 m 1.8 s (10
+%) sooner, at the cost of the full lateral budget (2.08 vs 2.0 m/s^2) and
+slightly larger tracking error, still inside the curve test limits.
+
 Gazebo ranges are over two headless runs. Fortress quirks the setup works
 around: the plugin's velocity and acceleration limits also clamp the yaw-rate
 command (so none are set), its steering is a fixed gain of 1/s (the adapter

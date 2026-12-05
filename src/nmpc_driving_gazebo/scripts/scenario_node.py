@@ -22,7 +22,13 @@ the brake ramp, a 90 deg left arc over the whole slow hold (R = hold / (pi/2)),
 straight on. Also reports lateral and heading error from TRACK_FROM m into
 the run, and ref_psi_excess: the largest reference-yaw step beyond v dt / R.
 
-`log_file` (optional): CSV of t, s, x, y, v, v_ref, accel_cmd per tick.
+curve_aware (#15): the same route, speed from its curvature (CurveAwareProfile):
+v_high, capped at sqrt(a_lat R) on the arc, braking to reach the cap at the
+arc entry and accelerating back from the exit. The #14 curve run is the
+fixed-target baseline. Both curve runs report max_lat_acc (|vx r|) and run_time
+(sim time to the end distance, the same for both).
+
+`log_file` (optional): CSV of t, s, x, y, v, v_ref, accel_cmd, lat_err, lat_acc per tick.
 """
 
 import csv
@@ -119,6 +125,30 @@ class Route:
         return s, math.cos(psi) * dy - math.sin(psi) * dx
 
 
+class CurveAwareProfile:
+    """Target speed over a Route's arc length: v_high, capped at
+    v_low = sqrt(a_lat R) on the arc. Brakes at `brake` m/s^2 to reach v_low at
+    the arc entry, accelerates at `accel` m/s^2 from the exit (constant
+    acceleration in time, as SpeedProfile). Same attributes as SpeedProfile:
+    s_brake (ramp down starts), s_rise (arc exit, ramp up starts)."""
+
+    def __init__(self, route: Route, v_high=10.0, a_lat=2.0, accel=1.5, brake=2.0):
+        self.v_high, self.accel, self.brake, self.route = v_high, accel, brake, route
+        self.v_low = math.sqrt(a_lat * route.radius)
+        if not (0.0 < self.v_low < v_high and accel > 0.0 and brake > 0.0):
+            raise ValueError("need 0 < sqrt(a_lat R) < v_high and positive accel, brake")
+        self.s_brake = route.l1 - (v_high**2 - self.v_low**2) / (2.0 * brake)
+        self.s_rise = route.s_exit
+
+    def __call__(self, s: float) -> float:
+        r = self.route
+        if s < r.l1:
+            return min(self.v_high, math.sqrt(self.v_low**2 + 2.0 * self.brake * (r.l1 - s)))
+        if s <= r.s_exit:
+            return self.v_low
+        return min(self.v_high, math.sqrt(self.v_low**2 + 2.0 * self.accel * (s - r.s_exit)))
+
+
 def profile_reference(profile, route: Route, s0: float, dt: float, n: int) -> list:
     """n + 1 points along the route from progress s0:
     v_k = profile(s_k), s_{k+1} = s_k + v_k dt, so arc length is the integral of v."""
@@ -139,15 +169,17 @@ class Scenario(Node):
     def __init__(self):
         super().__init__("scenario_node")
         self.scenario = self.declare_parameter("scenario", "lane").value
-        if self.scenario not in ("lane", "crossing", "speed", "curve"):
+        if self.scenario not in ("lane", "crossing", "speed", "curve", "curve_aware"):
             raise ValueError(f"unknown scenario {self.scenario}")
         self.crossing = self.scenario == "crossing"
-        self.curve = self.scenario == "curve"
-        self.speed = self.scenario in ("speed", "curve")
+        self.curve = self.scenario in ("curve", "curve_aware")
+        self.speed = self.scenario in ("speed", "curve", "curve_aware")
         p = lambda name, default: self.declare_parameter(name, default).value  # noqa: E731
         self.profile = SpeedProfile(p("v_high", 10.0), p("v_low", 6.0), p("accel", 1.5),
                                     p("brake", 2.0), p("hold", 40.0))
-        self.end_s = self.profile.s_high + p("settle", 25.0)
+        self.a_lat = p("a_lat", 2.0)
+        self.target = self.profile  # curve_aware: replaced at run start (needs the route)
+        self.end_s = self.profile.s_high + p("settle", 25.0)  # route-based, same for both curve runs
         log_file = p("log_file", "")
         self.duration = self.declare_parameter("duration", 8.0).value
         self.start_speed = self.declare_parameter("start_speed", 9.9).value
@@ -168,7 +200,7 @@ class Scenario(Node):
         if log_file:
             self.log_fh = open(log_file, "w", newline="")
             self.log = csv.writer(self.log_fh)
-            self.log.writerow(["t", "s", "x", "y", "v", "v_ref", "accel_cmd"])
+            self.log.writerow(["t", "s", "x", "y", "v", "v_ref", "accel_cmd", "lat_err", "lat_acc"])
         self.prev_ay = None
 
         self.create_subscription(Odometry, "odom", lambda m: setattr(self, "car", m), 10)
@@ -197,6 +229,8 @@ class Scenario(Node):
             pr = self.profile
             self.route = (Route(x, pr.s_low, (pr.s_rise - pr.s_low) / BEND, BEND)
                           if self.curve else Route(x))
+            if self.scenario == "curve_aware":
+                self.target = CurveAwareProfile(self.route, pr.v_high, self.a_lat, pr.accel, pr.brake)
             if not self.speed:
                 self.ox0 = self.obs.pose.pose.position.x
             self.get_logger().info(f"run start at x = {x:.2f} m, y = {y:.2f} m, v = {vx:.2f} m/s")
@@ -208,7 +242,9 @@ class Scenario(Node):
         wall = self.get_clock().now().nanoseconds * 1e-9 - self.t0[0]
         if self.speed:
             s, lat = self.route.project(x, y)
-            ref.points = profile_reference(self.profile, self.route, s, self.dt, self.horizon)
+            ref.points = profile_reference(self.target, self.route, s, self.dt, self.horizon)
+            ay = vx * r  # steady-state lateral acceleration, body frame
+            k["lat_acc"].append(abs(ay))
             if self.curve:
                 pts = ref.points
                 # reference yaw must not jump: per-sample change <= arc turn v dt / R
@@ -223,12 +259,13 @@ class Scenario(Node):
             k["v_err"].append(vx - v_ref)
             if not math.isnan(self.accel_cmd):
                 k["accel"].append(self.accel_cmd)
-            for key, s_end in (("hold_high", self.profile.s_brake), ("hold_low", self.profile.s_rise)):
+            for key, s_end in (("hold_high", self.target.s_brake), ("hold_low", self.target.s_rise)):
                 if s_end - HOLD_WINDOW[0] <= s < s_end - HOLD_WINDOW[1]:
                     k[key].append(vx)
             if self.log:
                 self.log.writerow([f"{wall:.3f}", f"{s:.3f}", f"{x:.3f}", f"{y:.3f}",
-                                   f"{vx:.3f}", f"{v_ref:.3f}", f"{self.accel_cmd:.3f}"])
+                                   f"{vx:.3f}", f"{v_ref:.3f}", f"{self.accel_cmd:.3f}",
+                                   f"{lat:.3f}", f"{ay:.3f}"])
             if s >= self.end_s:
                 self.report(vx, wall)
             return
@@ -278,11 +315,13 @@ class Scenario(Node):
                 curve = (f"lateral_rms={math.sqrt(mean([e * e for e in lat])):.3f} "
                          f"lateral_max={max(map(abs, lat), default=math.nan):.3f} "
                          f"heading_err_max={max(k['heading_err'], default=math.nan):.4f} "
-                         f"ref_psi_excess={max(k['psi_excess']):.2e} ")
+                         f"ref_psi_excess={max(k['psi_excess']):.2e} "
+                         f"max_lat_acc={max(k['lat_acc']):.3f} "
+                         f"run_time={self.sim_time - self.t0[1]:.2f} ")
             self.get_logger().info(
                 f"KPI scenario={self.scenario} {curve}hold_high_speed={mean(k['hold_high']):.3f} "
                 f"hold_low_speed={mean(k['hold_low']):.3f} final_speed={vx:.3f} "
-                f"v_high={self.profile.v_high:.3f} v_low={self.profile.v_low:.3f} "
+                f"v_high={self.target.v_high:.3f} v_low={self.target.v_low:.3f} "
                 f"speed_err_rms={math.sqrt(sum(e * e for e in err) / len(err)):.3f} "
                 f"speed_err_max={max(abs(e) for e in err):.3f} "
                 f"accel_cmd_min={min(k['accel'], default=math.nan):.3f} "
