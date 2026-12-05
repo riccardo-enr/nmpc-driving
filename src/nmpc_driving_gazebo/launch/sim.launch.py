@@ -7,7 +7,8 @@ ros2 launch nmpc_driving_gazebo sim.launch.py scenario:=lane|crossing|speed|curv
 Renders the car from nmpc_driving/config/vehicle.yaml, spawns it at
 (-17, 0.5) (it reaches 10 m/s near x = 0) and the obstacle at (40, 0) or
 (40, -4) (speed #13 and curve #14 scenarios: no obstacle), and starts the bridge, nmpc_node, cmd_adapter and scenario_node.
-Without the GUI the launch shuts down when the scenario ends.
+The launch shuts down when the scenario ends. With the GUI, the camera follows
+the car and speed scenarios draw the route (green line).
 """
 
 import math
@@ -25,6 +26,7 @@ from launch.actions import (
     OpaqueFunction,
     RegisterEventHandler,
     SetEnvironmentVariable,
+    TimerAction,
 )
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
@@ -146,12 +148,19 @@ def setup(context):
     adapter = Node(package="nmpc_driving_gazebo", executable="cmd_adapter.py", output="screen")
     scenario_node = Node(
         package="nmpc_driving_gazebo", executable="scenario_node.py", output="screen",
-        parameters=[{"scenario": scenario, "log_file": log_file, **profile}],
+        parameters=[{"scenario": scenario, "log_file": log_file, "draw_route": gui, **profile}],
     )
     actions = [partition, gz, spawn_car, *spawn_obstacle, bridge, nmpc, adapter, scenario_node]
-    if not gui:
-        actions.append(RegisterEventHandler(OnProcessExit(
-            target_action=scenario_node, on_exit=[EmitEvent(event=Shutdown(reason="scenario done"))])))
+    actions.append(RegisterEventHandler(OnProcessExit(
+        target_action=scenario_node, on_exit=[EmitEvent(event=Shutdown(reason="scenario done"))])))
+    if gui:
+        # camera behind and above the car (CameraTracking GUI plugin); the GUI needs a moment after the spawn
+        service = lambda name, typ, req: ExecuteProcess(cmd=[  # noqa: E731
+            "ign", "service", "-s", name, "--reqtype", typ, "--reptype", "ignition.msgs.Boolean",
+            "--timeout", "3000", "--req", req], output="screen")
+        actions.append(RegisterEventHandler(OnProcessExit(target_action=spawn_car, on_exit=[TimerAction(
+            period=2.0, actions=[service("/gui/follow/offset", "ignition.msgs.Vector3d", "x: -12, y: 0, z: 5"),
+                                 service("/gui/follow", "ignition.msgs.StringMsg", 'data: "car"')])])))
     return actions
 
 

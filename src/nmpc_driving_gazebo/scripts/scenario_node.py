@@ -28,12 +28,16 @@ arc entry and accelerating back from the exit. The #14 curve run is the
 fixed-target baseline. Both curve runs report max_lat_acc (|vx r|) and run_time
 (sim time to the end distance, the same for both).
 
+`draw_route` (speed scenarios, GUI): at run start, spawn the route as a
+visual-only green line on the road, and draw the driven path as a red line
+(gz marker, updated every TRAIL_PERIOD ticks).
+
 `log_file` (optional): CSV of t, s, x, y, v, v_ref, accel_cmd, lat_err, lat_acc per tick.
 """
 
 import csv
-
 import math
+import subprocess
 from pathlib import Path
 
 import rclpy
@@ -42,10 +46,16 @@ from ackermann_msgs.msg import AckermannDriveStamped
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist, Vector3
 from nav_msgs.msg import Odometry
-from nmpc_driving_msgs.msg import Circle, ObstaclePrediction, ObstaclePredictions
-from nmpc_driving_msgs.msg import Reference, ReferencePoint
 from rclpy.node import Node
 from rosgraph_msgs.msg import Clock
+
+from nmpc_driving_msgs.msg import (
+    Circle,
+    ObstaclePrediction,
+    ObstaclePredictions,
+    Reference,
+    ReferencePoint,
+)
 
 V_REF = 10.0  # m/s, as test/scenario.hpp
 HALF_WIDTH = 0.9  # m
@@ -54,6 +64,10 @@ KEEP_OUT = OBSTACLE_R + HALF_WIDTH + 0.3  # m, solver keep-out radius (0.3 m buf
 CROSSING_VY = 1.0  # m/s
 HOLD_WINDOW = (25.0, 10.0)  # m before a hold ends: the hold-speed average window
 BEND = math.pi / 2  # rad, curve scenario: left bend over the whole slow hold
+TRAIL_PERIOD, TRAIL_DS = (
+    10,
+    0.5,
+)  # ticks between path-marker updates, m between path points
 TRACK_FROM = 20.0  # m, curve: lateral/heading KPIs after the 0.5 m spawn offset settles
 
 
@@ -90,10 +104,15 @@ class Route:
     straight for l1 m, left arc of `radius` through `angle` rad, then straight
     on. l1 = inf is the straight road."""
 
-    def __init__(self, x0: float, l1: float = math.inf, radius: float = 1.0, angle: float = 0.0):
+    def __init__(
+        self, x0: float, l1: float = math.inf, radius: float = 1.0, angle: float = 0.0
+    ):
         self.x0, self.l1, self.radius, self.angle = x0, l1, radius, angle
         self.s_exit = l1 + radius * angle
-        self.exit = (x0 + l1 + radius * math.sin(angle), radius * (1.0 - math.cos(angle)))
+        self.exit = (
+            x0 + l1 + radius * math.sin(angle),
+            radius * (1.0 - math.cos(angle)),
+        )
 
     def pose(self, s: float) -> tuple:
         """(x, y, psi) at arc length s (s < 0 extends the first straight)."""
@@ -101,10 +120,17 @@ class Route:
             return self.x0 + s, 0.0, 0.0
         if s <= self.s_exit:
             phi = (s - self.l1) / self.radius
-            return (self.x0 + self.l1 + self.radius * math.sin(phi),
-                    self.radius * (1.0 - math.cos(phi)), phi)
+            return (
+                self.x0 + self.l1 + self.radius * math.sin(phi),
+                self.radius * (1.0 - math.cos(phi)),
+                phi,
+            )
         d = s - self.s_exit
-        return self.exit[0] + d * math.cos(self.angle), self.exit[1] + d * math.sin(self.angle), self.angle
+        return (
+            self.exit[0] + d * math.cos(self.angle),
+            self.exit[1] + d * math.sin(self.angle),
+            self.angle,
+        )
 
     def project(self, x: float, y: float) -> tuple:
         """(s, lateral) of the nearest route point; lateral > 0 left of the route."""
@@ -114,7 +140,10 @@ class Route:
             phi = min(max(math.atan2(dx, -dy), 0.0), self.angle)
             cands.append(self.l1 + self.radius * phi)
             ex, ey = x - self.exit[0], y - self.exit[1]
-            cands.append(self.s_exit + max(ex * math.cos(self.angle) + ey * math.sin(self.angle), 0.0))
+            cands.append(
+                self.s_exit
+                + max(ex * math.cos(self.angle) + ey * math.sin(self.angle), 0.0)
+            )
 
         def offset(s):
             px, py, psi = self.pose(s)
@@ -136,17 +165,23 @@ class CurveAwareProfile:
         self.v_high, self.accel, self.brake, self.route = v_high, accel, brake, route
         self.v_low = math.sqrt(a_lat * route.radius)
         if not (0.0 < self.v_low < v_high and accel > 0.0 and brake > 0.0):
-            raise ValueError("need 0 < sqrt(a_lat R) < v_high and positive accel, brake")
+            raise ValueError(
+                "need 0 < sqrt(a_lat R) < v_high and positive accel, brake"
+            )
         self.s_brake = route.l1 - (v_high**2 - self.v_low**2) / (2.0 * brake)
         self.s_rise = route.s_exit
 
     def __call__(self, s: float) -> float:
         r = self.route
         if s < r.l1:
-            return min(self.v_high, math.sqrt(self.v_low**2 + 2.0 * self.brake * (r.l1 - s)))
+            return min(
+                self.v_high, math.sqrt(self.v_low**2 + 2.0 * self.brake * (r.l1 - s))
+            )
         if s <= r.s_exit:
             return self.v_low
-        return min(self.v_high, math.sqrt(self.v_low**2 + 2.0 * self.accel * (s - r.s_exit)))
+        return min(
+            self.v_high, math.sqrt(self.v_low**2 + 2.0 * self.accel * (s - r.s_exit))
+        )
 
 
 def profile_reference(profile, route: Route, s0: float, dt: float, n: int) -> list:
@@ -161,8 +196,28 @@ def profile_reference(profile, route: Route, s0: float, dt: float, n: int) -> li
     return points
 
 
+def route_sdf(route: Route, length: float, ds: float = 1.0) -> str:
+    """Static, visual-only model: a thin green strip every ds m along the route,
+    in the route's frame shifted to x0 = 0 (spawn the model at x0)."""
+    visuals = []
+    for i in range(int(length / ds)):
+        x, y, psi = route.pose((i + 0.5) * ds)
+        visuals.append(
+            f'<visual name="v{i}"><pose>{x - route.x0} {y} 0.01 0 0 {psi}</pose>'
+            f"<geometry><box><size>{ds} 0.12 0.01</size></box></geometry>"
+            "<material><ambient>0 0.8 0 1</ambient><diffuse>0 0.8 0 1</diffuse></material></visual>"
+        )
+    return (
+        '<sdf version="1.8"><model name="route"><static>true</static><link name="link">'
+        + "".join(visuals)
+        + "</link></model></sdf>"
+    )
+
+
 def yaw(q) -> float:
-    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+    return math.atan2(
+        2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
+    )
 
 
 class Scenario(Node):
@@ -174,13 +229,24 @@ class Scenario(Node):
         self.crossing = self.scenario == "crossing"
         self.curve = self.scenario in ("curve", "curve_aware")
         self.speed = self.scenario in ("speed", "curve", "curve_aware")
-        p = lambda name, default: self.declare_parameter(name, default).value  # noqa: E731
-        self.profile = SpeedProfile(p("v_high", 10.0), p("v_low", 6.0), p("accel", 1.5),
-                                    p("brake", 2.0), p("hold", 40.0))
+        p = lambda name, default: self.declare_parameter(name, default).value
+        self.profile = SpeedProfile(
+            p("v_high", 10.0),
+            p("v_low", 6.0),
+            p("accel", 1.5),
+            p("brake", 2.0),
+            p("hold", 40.0),
+        )
         self.a_lat = p("a_lat", 2.0)
-        self.target = self.profile  # curve_aware: replaced at run start (needs the route)
-        self.end_s = self.profile.s_high + p("settle", 25.0)  # route-based, same for both curve runs
+        self.target = (
+            self.profile
+        )  # curve_aware: replaced at run start (needs the route)
+        self.end_s = self.profile.s_high + p(
+            "settle", 25.0
+        )  # route-based, same for both curve runs
         log_file = p("log_file", "")
+        self.draw_route = p("draw_route", False)
+        self.trail, self.trail_proc, self.ticks = [], None, 0
         self.duration = self.declare_parameter("duration", 8.0).value
         self.start_speed = self.declare_parameter("start_speed", 9.9).value
         self.start_x = self.declare_parameter("start_x", 0.0).value
@@ -193,23 +259,44 @@ class Scenario(Node):
         self.ox0 = None
         self.route = None
         self.accel_cmd = math.nan
-        self.kpi = dict(clearance=math.inf, lat_err=[], lat_acc=[], jerk=[],
-                        accel=[], v_err=[], hold_high=[], hold_low=[],
-                        heading_err=[], psi_excess=[])
+        self.kpi = dict(
+            clearance=math.inf,
+            lat_err=[],
+            lat_acc=[],
+            jerk=[],
+            accel=[],
+            v_err=[],
+            hold_high=[],
+            hold_low=[],
+            heading_err=[],
+            psi_excess=[],
+        )
         self.log = None
         if log_file:
             self.log_fh = open(log_file, "w", newline="")
             self.log = csv.writer(self.log_fh)
-            self.log.writerow(["t", "s", "x", "y", "v", "v_ref", "accel_cmd", "lat_err", "lat_acc"])
+            self.log.writerow(
+                ["t", "s", "x", "y", "v", "v_ref", "accel_cmd", "lat_err", "lat_acc"]
+            )
         self.prev_ay = None
 
-        self.create_subscription(Odometry, "odom", lambda m: setattr(self, "car", m), 10)
-        self.create_subscription(Odometry, "obstacle/odom", lambda m: setattr(self, "obs", m), 10)
         self.create_subscription(
-            AckermannDriveStamped, "cmd", lambda m: setattr(self, "accel_cmd", m.drive.acceleration), 10
+            Odometry, "odom", lambda m: setattr(self, "car", m), 10
         )
         self.create_subscription(
-            Clock, "/clock", lambda m: setattr(self, "sim_time", m.clock.sec + 1e-9 * m.clock.nanosec), 10
+            Odometry, "obstacle/odom", lambda m: setattr(self, "obs", m), 10
+        )
+        self.create_subscription(
+            AckermannDriveStamped,
+            "cmd",
+            lambda m: setattr(self, "accel_cmd", m.drive.acceleration),
+            10,
+        )
+        self.create_subscription(
+            Clock,
+            "/clock",
+            lambda m: setattr(self, "sim_time", m.clock.sec + 1e-9 * m.clock.nanosec),
+            10,
         )
         self.ref_pub = self.create_publisher(Reference, "reference", 1)
         self.obs_pub = self.create_publisher(ObstaclePredictions, "obstacles", 1)
@@ -218,7 +305,11 @@ class Scenario(Node):
         self.done = False
 
     def tick(self):
-        if self.car is None or self.sim_time is None or (self.obs is None and not self.speed):
+        if (
+            self.car is None
+            or self.sim_time is None
+            or (self.obs is None and not self.speed)
+        ):
             return
         p, tw = self.car.pose.pose, self.car.twist.twist
         x, y, vx, r = p.position.x, p.position.y, tw.linear.x, tw.angular.z
@@ -227,13 +318,40 @@ class Scenario(Node):
                 return
             self.t0 = (self.get_clock().now().nanoseconds * 1e-9, self.sim_time)
             pr = self.profile
-            self.route = (Route(x, pr.s_low, (pr.s_rise - pr.s_low) / BEND, BEND)
-                          if self.curve else Route(x))
+            self.route = (
+                Route(x, pr.s_low, (pr.s_rise - pr.s_low) / BEND, BEND)
+                if self.curve
+                else Route(x)
+            )
+            if (
+                self.draw_route
+            ):  # fire and forget: a failed spawn only loses the drawing
+                subprocess.Popen(
+                    [
+                        "ros2",
+                        "run",
+                        "ros_gz_sim",
+                        "create",
+                        "-world",
+                        "road",
+                        "-name",
+                        "route",
+                        "-string",
+                        route_sdf(self.route, self.end_s + 10.0),
+                        "-x",
+                        str(self.route.x0),
+                    ],
+                    stdout=subprocess.DEVNULL,
+                )
             if self.scenario == "curve_aware":
-                self.target = CurveAwareProfile(self.route, pr.v_high, self.a_lat, pr.accel, pr.brake)
+                self.target = CurveAwareProfile(
+                    self.route, pr.v_high, self.a_lat, pr.accel, pr.brake
+                )
             if not self.speed:
                 self.ox0 = self.obs.pose.pose.position.x
-            self.get_logger().info(f"run start at x = {x:.2f} m, y = {y:.2f} m, v = {vx:.2f} m/s")
+            self.get_logger().info(
+                f"run start at x = {x:.2f} m, y = {y:.2f} m, v = {vx:.2f} m/s"
+            )
 
         stamp = self.get_clock().now().to_msg()
         ref = Reference()
@@ -242,30 +360,53 @@ class Scenario(Node):
         wall = self.get_clock().now().nanoseconds * 1e-9 - self.t0[0]
         if self.speed:
             s, lat = self.route.project(x, y)
-            ref.points = profile_reference(self.target, self.route, s, self.dt, self.horizon)
+            ref.points = profile_reference(
+                self.target, self.route, s, self.dt, self.horizon
+            )
             ay = vx * r  # steady-state lateral acceleration, body frame
             k["lat_acc"].append(abs(ay))
             if self.curve:
                 pts = ref.points
                 # reference yaw must not jump: per-sample change <= arc turn v dt / R
-                k["psi_excess"].append(max(abs(b.psi - a.psi) - a.v * self.dt / self.route.radius
-                                           for a, b in zip(pts, pts[1:])))
+                k["psi_excess"].append(
+                    max(
+                        abs(b.psi - a.psi) - a.v * self.dt / self.route.radius
+                        for a, b in zip(pts, pts[1:])
+                    )
+                )
                 if s >= TRACK_FROM:
                     k["lat_err"].append(lat)
                     err = yaw(p.orientation) - self.route.pose(s)[2]
-                    k["heading_err"].append(abs(math.atan2(math.sin(err), math.cos(err))))
+                    k["heading_err"].append(
+                        abs(math.atan2(math.sin(err), math.cos(err)))
+                    )
             self.ref_pub.publish(ref)
+            if self.draw_route:
+                self.draw_trail(x, y)
             v_ref = ref.points[0].v
             k["v_err"].append(vx - v_ref)
             if not math.isnan(self.accel_cmd):
                 k["accel"].append(self.accel_cmd)
-            for key, s_end in (("hold_high", self.target.s_brake), ("hold_low", self.target.s_rise)):
+            for key, s_end in (
+                ("hold_high", self.target.s_brake),
+                ("hold_low", self.target.s_rise),
+            ):
                 if s_end - HOLD_WINDOW[0] <= s < s_end - HOLD_WINDOW[1]:
                     k[key].append(vx)
             if self.log:
-                self.log.writerow([f"{wall:.3f}", f"{s:.3f}", f"{x:.3f}", f"{y:.3f}",
-                                   f"{vx:.3f}", f"{v_ref:.3f}", f"{self.accel_cmd:.3f}",
-                                   f"{lat:.3f}", f"{ay:.3f}"])
+                self.log.writerow(
+                    [
+                        f"{wall:.3f}",
+                        f"{s:.3f}",
+                        f"{x:.3f}",
+                        f"{y:.3f}",
+                        f"{vx:.3f}",
+                        f"{v_ref:.3f}",
+                        f"{self.accel_cmd:.3f}",
+                        f"{lat:.3f}",
+                        f"{ay:.3f}",
+                    ]
+                )
             if s >= self.end_s:
                 self.report(vx, wall)
             return
@@ -289,7 +430,9 @@ class Scenario(Node):
         obs.header.stamp = stamp
         self.obs_pub.publish(obs)
 
-        k["clearance"] = min(k["clearance"], math.hypot(x - ox, y - oy) - OBSTACLE_R - HALF_WIDTH)
+        k["clearance"] = min(
+            k["clearance"], math.hypot(x - ox, y - oy) - OBSTACLE_R - HALF_WIDTH
+        )
         ay = vx * r  # steady-state lateral acceleration, body frame
         k["lat_acc"].append(abs(ay))
         if self.prev_ay is not None:
@@ -301,6 +444,45 @@ class Scenario(Node):
         if wall >= self.duration:
             self.report(vx, wall)
 
+    def draw_trail(self, x, y):
+        """Red line strip through the driven positions; skips an update while the previous one runs."""
+        if (
+            not self.trail
+            or math.hypot(x - self.trail[-1][0], y - self.trail[-1][1]) >= TRAIL_DS
+        ):
+            self.trail.append((x, y))
+        self.ticks += 1
+        if self.ticks % TRAIL_PERIOD or len(self.trail) < 2:
+            return
+        if self.trail_proc is not None and self.trail_proc.poll() is None:
+            return
+        pts = " ".join(
+            f"point {{x: {px:.2f} y: {py:.2f} z: 0.03}}" for px, py in self.trail
+        )
+        req = (
+            'ns: "path" id: 1 action: ADD_MODIFY type: LINE_STRIP '
+            + pts
+            + " material {ambient {r: 1 a: 1} diffuse {r: 1 a: 1} emissive {r: 1 a: 1}}"
+        )
+        self.trail_proc = subprocess.Popen(
+            [
+                "ign",
+                "service",
+                "-s",
+                "/marker",
+                "--reqtype",
+                "ignition.msgs.Marker",
+                "--reptype",
+                "ignition.msgs.Empty",
+                "--timeout",
+                "300",
+                "--req",
+                req,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
     def report(self, vx, wall):
         k = self.kpi
         rtf = (self.sim_time - self.t0[1]) / wall
@@ -308,16 +490,18 @@ class Scenario(Node):
             self.log_fh.close()
         if self.speed:
             err = k["v_err"]
-            mean = lambda xs: sum(xs) / len(xs) if xs else math.nan  # noqa: E731
+            mean = lambda xs: sum(xs) / len(xs) if xs else math.nan
             curve = ""
             if self.curve:
                 lat = k["lat_err"]
-                curve = (f"lateral_rms={math.sqrt(mean([e * e for e in lat])):.3f} "
-                         f"lateral_max={max(map(abs, lat), default=math.nan):.3f} "
-                         f"heading_err_max={max(k['heading_err'], default=math.nan):.4f} "
-                         f"ref_psi_excess={max(k['psi_excess']):.2e} "
-                         f"max_lat_acc={max(k['lat_acc']):.3f} "
-                         f"run_time={self.sim_time - self.t0[1]:.2f} ")
+                curve = (
+                    f"lateral_rms={math.sqrt(mean([e * e for e in lat])):.3f} "
+                    f"lateral_max={max(map(abs, lat), default=math.nan):.3f} "
+                    f"heading_err_max={max(k['heading_err'], default=math.nan):.4f} "
+                    f"ref_psi_excess={max(k['psi_excess']):.2e} "
+                    f"max_lat_acc={max(k['lat_acc']):.3f} "
+                    f"run_time={self.sim_time - self.t0[1]:.2f} "
+                )
             self.get_logger().info(
                 f"KPI scenario={self.scenario} {curve}hold_high_speed={mean(k['hold_high']):.3f} "
                 f"hold_low_speed={mean(k['hold_low']):.3f} final_speed={vx:.3f} "
@@ -329,7 +513,11 @@ class Scenario(Node):
             )
             self.done = True
             return
-        rms = math.sqrt(sum(e * e for e in k["lat_err"]) / len(k["lat_err"])) if k["lat_err"] else math.nan
+        rms = (
+            math.sqrt(sum(e * e for e in k["lat_err"]) / len(k["lat_err"]))
+            if k["lat_err"]
+            else math.nan
+        )
         jerk = sorted(k["jerk"])
         p95 = jerk[int(0.95 * (len(jerk) - 1))] if jerk else math.nan
         self.get_logger().info(
