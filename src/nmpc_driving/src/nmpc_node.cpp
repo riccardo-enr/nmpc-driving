@@ -100,8 +100,8 @@ private:
       u = mpc_.solve(x0, ref, obstacles);
     } catch (const std::invalid_argument &e) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
-                           "skipping solve: %s (horizon + 1 = %d)", e.what(),
-                           Nmpc::horizon() + 1);
+                           "skipping solve, publishing nothing: %s",
+                           e.what());
       return;
     }
     if (mpc_.status() != 0)

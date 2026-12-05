@@ -161,10 +161,6 @@ class LaneNode(Node):
         self.draw = p("draw", False)
         share = Path(get_package_share_directory("nmpc_driving"))
         mpc = yaml.safe_load((share / "config" / "vehicle.yaml").read_text())["mpc"]
-        # first reference only once the cmd_adapter launch ramp reaches this speed,
-        # as scenario_node: a first solve at ~1.5 m/s never returned (RK4 is
-        # stable only for vx >= ~3.9 m/s, generate_solver.py)
-        self.start_speed, self.started = p("start_speed", 9.9), False
         self.dt, self.horizon = mpc["dt"], mpc["horizon"]
         self.length = self.profile.v_high * self.dt * self.horizon + 10.0
         self.odom = deque(maxlen=50)  # ~1 s at 50 Hz
@@ -175,9 +171,6 @@ class LaneNode(Node):
 
     def on_mask(self, msg: Image):
         if not self.odom:
-            return
-        self.started = self.started or self.odom[-1].twist.twist.linear.x >= self.start_speed
-        if not self.started:
             return
         t = stamp_s(msg.header.stamp)
         od = min(self.odom, key=lambda o: abs(stamp_s(o.header.stamp) - t))

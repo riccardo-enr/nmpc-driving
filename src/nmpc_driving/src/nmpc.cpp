@@ -32,6 +32,11 @@ int Nmpc::max_obstacles() { return NMPC_NP / 3; }
 
 Input Nmpc::solve(const State &x0, const std::vector<RefPoint> &ref,
                   const std::vector<ObstaclePrediction> &obstacles) {
+  if (!(x0[kVx] >= kMinStableVx)) { // NaN too
+    throw std::invalid_argument("vx " + std::to_string(x0[kVx]) +
+                                " m/s below the stable " +
+                                std::to_string(kMinStableVx) + " m/s");
+  }
   if (static_cast<int>(ref.size()) != NMPC_N + 1) {
     throw std::invalid_argument("ref must have horizon() + 1 points");
   }
